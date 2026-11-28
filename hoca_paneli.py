@@ -1,16 +1,22 @@
 import streamlit as st
 import pandas as pd
 import io
-from db_utils import get_db_connection, filtrele_sube_sinavlari
+from db_utils import get_db_connection, filtrele_sube_sinavlari, get_arsivli_moduller
 
 def render_hoca_paneli():
     conn = get_db_connection()
     cur = conn.cursor()
 
     cur.execute("SELECT DISTINCT modul, sube FROM hoca_atamalari WHERE kullanici_adi=%s ORDER BY modul, sube", (st.session_state['kullanici_adi'],))
-    hoca_atamalari = cur.fetchall()
+    tum_atamalar = cur.fetchall()
+    arsivli_moduller = get_arsivli_moduller(conn)
+    hoca_atamalari = [(m, s) for m, s in tum_atamalar if m not in arsivli_moduller]
+
     if not hoca_atamalari:
-        st.error("⚠️ Size tanımlanmış herhangi bir şube ataması bulunmamaktadır.")
+        if tum_atamalar:
+            st.info("ℹ️ Aktif modülde size tanımlanmış bir şube bulunmamaktadır. Önceki modüllere ait kayıtlar arşive alınmıştır.")
+        else:
+            st.error("⚠️ Size tanımlanmış herhangi bir şube ataması bulunmamaktadır.")
         cur.close(); conn.close()
         st.stop()
 
@@ -21,7 +27,7 @@ def render_hoca_paneli():
         cur.close(); conn.close()
         st.stop()
 
-    tum_sinav_kodlari = [row[0] for row in sinav_data]
+    tum_sinav_kodlari = [row[0] for row in sinav_data if row[0].split("_")[0] not in arsivli_moduller]
     sinav_kilit_durumlari = {row[0]: row[1] for row in sinav_data}
 
     sube_secenekleri = [f"{m} - {s}" for m, s in hoca_atamalari]
@@ -165,22 +171,14 @@ def render_hoca_paneli():
         sube_ort_str = f"{df_giris[df_giris['Sınav Notu'] > 0]['Sınav Notu'].mean():.1f}" if graded_ogr > 0 else "0.0"
         max_not_str = f"{df_giris['Sınav Notu'].max():.1f}" if graded_ogr > 0 else "0.0"
 
-        st.markdown(f"""
-        <div class="c-kpi-grid">
-            <div class="c-kpi-card accent">
-                <div class="c-kpi-lbl">Şube Ortalaması</div>
-                <div class="c-kpi-val">{sube_ort_str}</div>
-            </div>
-            <div class="c-kpi-card">
-                <div class="c-kpi-lbl">En Yüksek Not</div>
-                <div class="c-kpi-val">{max_not_str}</div>
-            </div>
-            <div class="c-kpi-card">
-                <div class="c-kpi-lbl">Notlandırılan / Kayıtlı</div>
-                <div class="c-kpi-val">{graded_ogr} / {total_ogr}</div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="c-kpi-grid">'
+            f'<div class="c-kpi-card accent"><div class="c-kpi-lbl">Şube Ortalaması</div><div class="c-kpi-val">{sube_ort_str}</div></div>'
+            f'<div class="c-kpi-card"><div class="c-kpi-lbl">En Yüksek Not</div><div class="c-kpi-val">{max_not_str}</div></div>'
+            f'<div class="c-kpi-card"><div class="c-kpi-lbl">Notlandırılan / Kayıtlı</div><div class="c-kpi-val">{graded_ogr} / {total_ogr}</div></div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
         st.progress(tamamlanma_yuzdesi, text=f"Sınıf Notlandırma İlerlemesi: %{tamamlanma_yuzdesi}")
 
     def _hesapla_ve_kaydet(girilen_notlar_df):

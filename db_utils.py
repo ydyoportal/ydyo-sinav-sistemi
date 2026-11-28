@@ -49,6 +49,12 @@ def check_and_update_schema():
         cur = conn.cursor()
         cur.execute("ALTER TABLE sinav_tos ADD COLUMN IF NOT EXISTS b_grubu_karsiligi TEXT DEFAULT '';")
         cur.execute("ALTER TABLE sinav_ayarlari ADD COLUMN IF NOT EXISTS kitapcik_turu TEXT DEFAULT 'Çoklu Kitapçık (A ve B)';")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS modul_ayarlari (
+                modul TEXT PRIMARY KEY,
+                arsivli BOOLEAN DEFAULT FALSE
+            );
+        """)
         conn.commit()
         cur.close()
         conn.close()
@@ -56,11 +62,52 @@ def check_and_update_schema():
         pass
     return True
 
+def get_arsivli_moduller(conn=None):
+    kendi_conn = False
+    try:
+        if conn is None:
+            conn = get_db_connection()
+            kendi_conn = True
+        cur = conn.cursor()
+        cur.execute("SELECT modul FROM modul_ayarlari WHERE arsivli = TRUE")
+        arsivliler = {r[0] for r in cur.fetchall()}
+        cur.close()
+        if kendi_conn:
+            conn.close()
+        return arsivliler
+    except Exception:
+        if kendi_conn and conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        return set()
+
+def set_modul_arsiv(modul: str, arsivli: bool, sinavlari_kilitle: bool = False):
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS modul_ayarlari (
+            modul TEXT PRIMARY KEY,
+            arsivli BOOLEAN DEFAULT FALSE
+        );
+    """)
+    cur.execute("""
+        INSERT INTO modul_ayarlari (modul, arsivli)
+        VALUES (%s, %s)
+        ON CONFLICT (modul) DO UPDATE SET arsivli = EXCLUDED.arsivli;
+    """, (modul, arsivli))
+    if arsivli and sinavlari_kilitle:
+        cur.execute("UPDATE sinavlar SET kilitli = TRUE WHERE sinav_kodu LIKE %s", (f"{modul}_%",))
+    conn.commit()
+    cur.close()
+    conn.close()
+
 def get_db_backup_excel():
     conn = get_db_connection()
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
-        tablolar = ["sinavlar", "sinav_ayarlari", "sinav_tos", "kullanicilar", "ogrenciler", "hoca_atamalari", "notlar"]
+        tablolar = ["sinavlar", "sinav_ayarlari", "sinav_tos", "kullanicilar", "ogrenciler", "hoca_atamalari", "notlar", "modul_ayarlari"]
         for t in tablolar:
             try:
                 df = pd.read_sql_query(f"SELECT * FROM {t}", conn)

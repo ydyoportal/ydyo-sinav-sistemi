@@ -7,6 +7,8 @@ from db_utils import (
     get_db_connection,
     check_and_update_schema,
     get_db_backup_excel,
+    get_arsivli_moduller,
+    set_modul_arsiv,
 )
 from admin_analitik import render_analitik_raporlar
 from hoca_paneli import render_hoca_paneli
@@ -114,6 +116,10 @@ def kurumsal_tema_uygula():
     /* Analitik Bölüm Başlıkları */
     .analytics-section-title { font-family: 'Jost', sans-serif; font-size: 19px; font-weight: 600; color: #1A365D; margin-bottom: 10px; }
     .analytics-sub-title { font-family: 'DM Sans', sans-serif; font-size: 14px; font-weight: 700; color: #1A365D; margin: 14px 0 8px 0; border-left: 3px solid #E84C0F; padding-left: 8px; }
+
+    /* Modül Arşiv Rozetleri */
+    .mod-pill-active { display: inline-block; background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; padding: 3px 10px; border-radius: 14px; font-size: 12px; font-weight: 700; }
+    .mod-pill-archived { display: inline-block; background: #F1F5F9; color: #475569; border: 1px solid #CBD5E1; padding: 3px 10px; border-radius: 14px; font-size: 12px; font-weight: 700; }
 
     .sidebar-profile { background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
     .sidebar-role-badge { display: inline-block; background: #E84C0F; color: #FFFFFF; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 12px; margin-top: 5px; }
@@ -285,7 +291,49 @@ else:
 
         with tab_yonetim:
             conn = get_db_connection()
-            df_sinav_durum = pd.read_sql_query("SELECT sinav_kodu, kilitli FROM sinavlar", conn)
+            df_sinav_durum = pd.read_sql_query("SELECT sinav_kodu, kilitli FROM sinavlar ORDER BY sinav_kodu", conn)
+
+            # ----------------------------------------------------
+            # MODÜL ARŞİVLEME & AKTİF MODÜL YÖNETİMİ
+            # ----------------------------------------------------
+            st.markdown("### 🗂️ Modül Yönetimi (Aktif / Arşiv)")
+            st.caption("Arşive alınan modüller Öğretim Elemanı ekranından gizlenir; Admin ve Testing geçmiş verilere, karnelere ve analizlere erişmeye devam eder.")
+            arsivli_moduller = get_arsivli_moduller(conn)
+            standart_moduller = ["M1", "M2", "M3", "M4", "YazOkulu", "PF"]
+            cur_m = conn.cursor()
+            cur_m.execute("SELECT DISTINCT modul FROM hoca_atamalari")
+            db_moduller = [r[0] for r in cur_m.fetchall() if r[0]]
+            cur_m.close()
+            sinav_modulleri = [s.split("_")[0] for s in df_sinav_durum['sinav_kodu'].tolist()] if not df_sinav_durum.empty else []
+            tum_moduller = list(dict.fromkeys(standart_moduller + db_moduller + sinav_modulleri))
+
+            with st.container(border=True):
+                m_cols = st.columns(len(tum_moduller))
+                for idx_m, mod_adi in enumerate(tum_moduller):
+                    is_arch = mod_adi in arsivli_moduller
+                    pill = '<span class="mod-pill-archived">📦 ARŞİVDE</span>' if is_arch else '<span class="mod-pill-active">🟢 AKTİF</span>'
+                    m_cols[idx_m].markdown(f"<div style='text-align:center;'><strong>{mod_adi}</strong><br>{pill}</div>", unsafe_allow_html=True)
+
+                st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+                c_m1, c_m2 = st.columns([1.2, 1.8])
+                with c_m1:
+                    sec_yonetim_modul = st.selectbox("İşlem Yapılacak Modül", tum_moduller, key="mod_arsiv_select")
+                sec_mod_arsivli = sec_yonetim_modul in arsivli_moduller
+                with c_m2:
+                    if not sec_mod_arsivli:
+                        oto_kilitle = st.checkbox(f"{sec_yonetim_modul} modülüne ait tüm açık sınavları da otomatik kilitle", value=True, key="mod_oto_kilit")
+                        if st.button(f"📦 {sec_yonetim_modul} Modülünü Arşive Al", type="primary"):
+                            set_modul_arsiv(sec_yonetim_modul, True, sinavlari_kilitle=oto_kilitle)
+                            st.success(f"{sec_yonetim_modul} arşive alındı! Öğretim elemanları artık bu modülü görmeyecek.")
+                            st.rerun()
+                    else:
+                        st.write("")
+                        if st.button(f"🔓 {sec_yonetim_modul} Modülünü Arşivden Çıkar (Aktifleştir)"):
+                            set_modul_arsiv(sec_yonetim_modul, False, sinavlari_kilitle=False)
+                            st.success(f"{sec_yonetim_modul} tekrar aktif hale getirildi.")
+                            st.rerun()
+
+            st.divider()
 
             if not df_sinav_durum.empty:
                 st.markdown("### 🔒 Sınav Kilitleme (Finalization)")
@@ -429,6 +477,7 @@ else:
 
             with tab_atamalar:
                 conn = get_db_connection()
+                arsivli_moduller = get_arsivli_moduller(conn)
                 st.markdown("**Sınıf - Hoca Ataması Yap**")
 
                 df_hocalar = pd.read_sql_query("SELECT kullanici_adi, isim FROM kullanicilar WHERE rol != 'Admin'", conn)
@@ -453,29 +502,61 @@ else:
                         else:
                             st.warning("Lütfen şube adını giriniz ve hoca seçtiğinizden emin olunuz.")
 
-                st.markdown("**Mevcut Sınıf Atamaları (Silmek için butona basınız)**")
+                c_hdr1, c_hdr2 = st.columns([3, 1.5])
+                c_hdr1.markdown("**Mevcut Sınıf Atamaları (Silmek için butona basınız)**")
+                arsiv_atama_goster = c_hdr2.checkbox("Arşivlenmiş modülleri de göster", value=False, key="chk_arsiv_atama")
+
                 mevcut_atamalar = pd.read_sql_query("SELECT modul, sube, kullanici_adi FROM hoca_atamalari ORDER BY modul, sube", conn)
+                if not arsiv_atama_goster and not mevcut_atamalar.empty and arsivli_moduller:
+                    mevcut_atamalar = mevcut_atamalar[~mevcut_atamalar["modul"].isin(arsivli_moduller)]
+
                 if not mevcut_atamalar.empty:
                     for _, row in mevcut_atamalar.iterrows():
                         c_a1, c_a2 = st.columns([4, 1])
-                        c_a1.write(f"🔹 **{row['modul']} - {row['sube']}** : {hoca_dict.get(row['kullanici_adi'], row['kullanici_adi'])}")
+                        arsiv_etiket = " *(Arşiv)*" if row['modul'] in arsivli_moduller else ""
+                        c_a1.write(f"🔹 **{row['modul']} - {row['sube']}**{arsiv_etiket} : {hoca_dict.get(row['kullanici_adi'], row['kullanici_adi'])}")
                         if c_a2.button("Atamayı Sil", key=f"del_ata_{row['modul']}_{row['sube']}_{row['kullanici_adi']}"):
                             conn.cursor().execute("DELETE FROM hoca_atamalari WHERE modul=%s AND sube=%s AND kullanici_adi=%s", (row['modul'], row['sube'], row['kullanici_adi']))
                             conn.commit()
                             st.rerun()
                 else:
-                    st.info("Henüz yapılmış bir sınıf ataması yok.")
+                    st.info("Gösterilecek aktif sınıf ataması yok.")
 
                 st.divider()
                 st.markdown("**Öğrenci Kütüğü Yükleme Terminali**")
-                duzenlenen_ogr = st.data_editor(pd.read_sql_query("SELECT ogrenci_no, ad_soyad, modul, sube FROM ogrenciler", conn), num_rows="dynamic", use_container_width=True)
+                kutuk_modulu = st.selectbox(
+                    "Düzenlenecek Modül (Sadece seçili modülün öğrencileri güncellenir; diğer modüller korunur)",
+                    ["M1", "M2", "M3", "M4", "YazOkulu", "PF", "Tümü (Tüm Modüller)"],
+                    index=1,
+                    key="kutuk_modul_sec",
+                )
+                if kutuk_modulu == "Tümü (Tüm Modüller)":
+                    df_ogr_mevcut = pd.read_sql_query("SELECT ogrenci_no, ad_soyad, modul, sube FROM ogrenciler ORDER BY modul, sube, ad_soyad", conn)
+                else:
+                    df_ogr_mevcut = pd.read_sql_query("SELECT ogrenci_no, ad_soyad, modul, sube FROM ogrenciler WHERE modul=%s ORDER BY sube, ad_soyad", conn, params=(kutuk_modulu,))
 
-                if st.button("Öğrenci Kütüğünü Kaydet"):
-                    cur = conn.cursor(); cur.execute("DELETE FROM ogrenciler")
-                    ogr_data = [(r['ogrenci_no'], r['ad_soyad'], r['modul'], r['sube']) for _, r in duzenlenen_ogr.iterrows()]
+                duzenlenen_ogr = st.data_editor(df_ogr_mevcut, num_rows="dynamic", use_container_width=True, key=f"ogr_editor_{kutuk_modulu}")
+
+                if st.button("Öğrenci Kütüğünü Kaydet", type="primary"):
+                    cur = conn.cursor()
+                    if kutuk_modulu == "Tümü (Tüm Modüller)":
+                        cur.execute("DELETE FROM ogrenciler")
+                        ogr_data = [
+                            (str(r['ogrenci_no']).strip(), str(r['ad_soyad']).strip(), str(r['modul']).strip(), str(r['sube']).strip().upper())
+                            for _, r in duzenlenen_ogr.iterrows()
+                            if pd.notnull(r['ogrenci_no']) and str(r['ogrenci_no']).strip() != ""
+                        ]
+                    else:
+                        cur.execute("DELETE FROM ogrenciler WHERE modul=%s", (kutuk_modulu,))
+                        ogr_data = [
+                            (str(r['ogrenci_no']).strip(), str(r['ad_soyad']).strip(), kutuk_modulu, str(r['sube']).strip().upper())
+                            for _, r in duzenlenen_ogr.iterrows()
+                            if pd.notnull(r['ogrenci_no']) and str(r['ogrenci_no']).strip() != ""
+                        ]
                     if ogr_data:
                         cur.executemany("INSERT INTO ogrenciler (ogrenci_no, ad_soyad, modul, sube) VALUES (%s, %s, %s, %s)", ogr_data)
-                    conn.commit(); st.success("Kütük güncellendi!")
+                    conn.commit()
+                    st.success(f"Öğrenci kütüğü ({kutuk_modulu}) başarıyla güncellendi! ({len(ogr_data)} kayıt)")
 
                 conn.close()
 
