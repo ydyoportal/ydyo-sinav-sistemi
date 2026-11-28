@@ -478,49 +478,72 @@ else:
             with tab_atamalar:
                 conn = get_db_connection()
                 arsivli_moduller = get_arsivli_moduller(conn)
-                st.markdown("**Sınıf - Hoca Ataması Yap**")
+                st.markdown("### 🏫 Toplu Sınıf - Hoca Atama Merkezi")
+                st.caption("Modülü seçtiğinizde öğrenci kütüğündeki tüm şubeler otomatik listelenir. Her şubeye birden fazla hoca seçip tek seferde kaydedebilirsiniz.")
 
-                df_hocalar = pd.read_sql_query("SELECT kullanici_adi, isim FROM kullanicilar WHERE rol != 'Admin'", conn)
+                df_hocalar = pd.read_sql_query("SELECT kullanici_adi, isim FROM kullanicilar WHERE rol != 'Admin' ORDER BY isim", conn)
                 hoca_dict = dict(zip(df_hocalar.kullanici_adi, df_hocalar.isim)) if not df_hocalar.empty else {}
+                hoca_listesi = list(hoca_dict.keys())
 
-                with st.form("yeni_atama_formu"):
-                    c_f1, c_f2, c_f3 = st.columns(3)
-                    yeni_a_modul = c_f1.selectbox("Modül", ["M1", "M2", "M3", "M4", "YazOkulu", "PF"])
-                    yeni_a_sube = c_f2.text_input("Şube (Örn: C14, A21)")
-                    if hoca_dict:
-                        yeni_a_hoca = c_f3.selectbox("Öğretim Elemanı", list(hoca_dict.keys()), format_func=lambda x: hoca_dict[x])
-                    else:
-                        yeni_a_hoca = c_f3.selectbox("Öğretim Elemanı", ["Kayıtlı Hoca Yok"])
+                c_mod_sel, c_ek_sube = st.columns([1, 2])
+                with c_mod_sel:
+                    atama_modulu = st.selectbox("Atama Yapılacak Modül", ["M1", "M2", "M3", "M4", "YazOkulu", "PF"], index=1, key="toplu_atama_modul")
+                with c_ek_sube:
+                    ekstra_subeler_raw = st.text_input("Listede olmayan şube ekle (İsteğe bağlı, virgülle ayırın: Örn: A1S5, B1S3)", key="ekstra_sube_input")
 
-                    if st.form_submit_button("Atamayı Ekle"):
-                        if yeni_a_sube and hoca_dict:
-                            cur = conn.cursor()
-                            cur.execute("INSERT INTO hoca_atamalari (modul, sube, kullanici_adi) VALUES (%s, %s, %s)", (yeni_a_modul, yeni_a_sube.upper().strip(), yeni_a_hoca))
-                            conn.commit()
-                            st.success("Atama başarıyla eklendi!")
-                            st.rerun()
-                        else:
-                            st.warning("Lütfen şube adını giriniz ve hoca seçtiğinizden emin olunuz.")
+                cur_a = conn.cursor()
+                cur_a.execute("SELECT DISTINCT sube FROM ogrenciler WHERE modul=%s AND sube IS NOT NULL AND TRIM(sube) != ''", (atama_modulu,))
+                kutuk_subeleri = [r[0].upper().strip() for r in cur_a.fetchall()]
+                cur_a.execute("SELECT sube, kullanici_adi FROM hoca_atamalari WHERE modul=%s", (atama_modulu,))
+                mevcut_mod_atamalari = cur_a.fetchall()
+                cur_a.close()
 
-                c_hdr1, c_hdr2 = st.columns([3, 1.5])
-                c_hdr1.markdown("**Mevcut Sınıf Atamaları (Silmek için butona basınız)**")
-                arsiv_atama_goster = c_hdr2.checkbox("Arşivlenmiş modülleri de göster", value=False, key="chk_arsiv_atama")
+                mevcut_sube_hoca = {}
+                for sb, ka in mevcut_mod_atamalari:
+                    sb_clean = str(sb).upper().strip()
+                    mevcut_sube_hoca.setdefault(sb_clean, [])
+                    if ka in hoca_dict and ka not in mevcut_sube_hoca[sb_clean]:
+                        mevcut_sube_hoca[sb_clean].append(ka)
 
-                mevcut_atamalar = pd.read_sql_query("SELECT modul, sube, kullanici_adi FROM hoca_atamalari ORDER BY modul, sube", conn)
-                if not arsiv_atama_goster and not mevcut_atamalar.empty and arsivli_moduller:
-                    mevcut_atamalar = mevcut_atamalar[~mevcut_atamalar["modul"].isin(arsivli_moduller)]
+                ekstra_subeler = [s.upper().strip() for s in ekstra_subeler_raw.split(",") if s.strip()] if ekstra_subeler_raw else []
+                tum_subeler = sorted(set(kutuk_subeleri + list(mevcut_sube_hoca.keys()) + ekstra_subeler))
 
-                if not mevcut_atamalar.empty:
-                    for _, row in mevcut_atamalar.iterrows():
-                        c_a1, c_a2 = st.columns([4, 1])
-                        arsiv_etiket = " *(Arşiv)*" if row['modul'] in arsivli_moduller else ""
-                        c_a1.write(f"🔹 **{row['modul']} - {row['sube']}**{arsiv_etiket} : {hoca_dict.get(row['kullanici_adi'], row['kullanici_adi'])}")
-                        if c_a2.button("Atamayı Sil", key=f"del_ata_{row['modul']}_{row['sube']}_{row['kullanici_adi']}"):
-                            conn.cursor().execute("DELETE FROM hoca_atamalari WHERE modul=%s AND sube=%s AND kullanici_adi=%s", (row['modul'], row['sube'], row['kullanici_adi']))
-                            conn.commit()
-                            st.rerun()
+                if not hoca_listesi:
+                    st.warning("Sistemde atanabilecek öğretim elemanı bulunmuyor.")
+                elif not tum_subeler:
+                    st.info(f"**{atama_modulu}** modülünde henüz kayıtlı şube bulunamadı. Önce aşağıdan öğrenci kütüğünü yükleyebilir veya yukarıdaki kutudan şube adı ekleyebilirsiniz.")
                 else:
-                    st.info("Gösterilecek aktif sınıf ataması yok.")
+                    with st.form(f"toplu_atama_form_{atama_modulu}"):
+                        secilen_atamalar = {}
+                        for sb in tum_subeler:
+                            c_s1, c_s2 = st.columns([1, 4])
+                            c_s1.markdown(f"<div style='padding-top:8px; font-weight:700; color:#1A365D;'>🔹 {sb}</div>", unsafe_allow_html=True)
+                            secilen_atamalar[sb] = c_s2.multiselect(
+                                f"{sb} Hocaları",
+                                options=hoca_listesi,
+                                default=mevcut_sube_hoca.get(sb, []),
+                                format_func=lambda x: hoca_dict.get(x, x),
+                                key=f"ms_ata_{atama_modulu}_{sb}",
+                                label_visibility="collapsed",
+                                placeholder="Hoca seçin (birden fazla seçilebilir)...",
+                            )
+
+                        if st.form_submit_button(f"💾 {atama_modulu} Modülü Tüm Atamalarını Tek Seferde Kaydet", type="primary", use_container_width=True):
+                            cur_save = conn.cursor()
+                            cur_save.execute("DELETE FROM hoca_atamalari WHERE modul=%s", (atama_modulu,))
+                            yeni_kayitlar = []
+                            for sb, hocalar in secilen_atamalar.items():
+                                for h_id in dict.fromkeys(hocalar):
+                                    yeni_kayitlar.append((atama_modulu, sb, h_id))
+                            if yeni_kayitlar:
+                                cur_save.executemany(
+                                    "INSERT INTO hoca_atamalari (modul, sube, kullanici_adi) VALUES (%s, %s, %s)",
+                                    yeni_kayitlar,
+                                )
+                            conn.commit()
+                            cur_save.close()
+                            st.success(f"{atama_modulu} modülü için {len(tum_subeler)} şubede toplam {len(yeni_kayitlar)} hoca ataması tek seferde kaydedildi!")
+                            st.rerun()
 
                 st.divider()
                 st.markdown("**Öğrenci Kütüğü Yükleme Terminali**")
