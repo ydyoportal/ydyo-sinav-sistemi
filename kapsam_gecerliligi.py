@@ -43,6 +43,16 @@ def _kpi_cards_html(items):
     return f'<div class="c-kpi-grid" style="grid-template-columns: repeat({cols}, 1fr);">{cards}</div>'
 
 
+def _ensure_atama_table(cur):
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS kapsam_uzman_atamalari (
+            sinav_kodu TEXT NOT NULL,
+            uzman_id TEXT NOT NULL,
+            PRIMARY KEY (sinav_kodu, uzman_id)
+        );
+    """)
+
+
 def _create_kapsam_excel(sinav_kodu, df_rapor, s_cvi, n_uzman):
     wb = Workbook()
     ws = wb.active
@@ -284,19 +294,32 @@ def render_uzman_kapsam_ekrani():
 
     conn = get_db_connection()
     cur = conn.cursor()
+    _ensure_atama_table(cur)
+    conn.commit()
+
     arsivli_moduller = get_arsivli_moduller(conn)
+    uzman_id = st.session_state["kullanici_adi"]
 
-    cur.execute("SELECT sinav_kodu FROM sinavlar ORDER BY sinav_kodu")
-    tum_sinavlar = [r[0] for r in cur.fetchall()]
-    aktif_sinavlar = [s for s in tum_sinavlar if s.split("_")[0] not in arsivli_moduller]
+    cur.execute(
+        """
+        SELECT a.sinav_kodu
+        FROM kapsam_uzman_atamalari a
+        INNER JOIN sinavlar s ON a.sinav_kodu = s.sinav_kodu
+        WHERE a.uzman_id = %s
+        ORDER BY a.sinav_kodu
+        """,
+        (uzman_id,),
+    )
+    atanan_sinavlar = [r[0] for r in cur.fetchall() if r[0].split("_")[0] not in arsivli_moduller]
 
-    if not aktif_sinavlar:
-        st.info("Değerlendirilebilecek aktif bir sınav bulunmuyor.")
-        cur.close(); conn.close()
+    if not atanan_sinavlar:
+        st.info("ℹ️ Şu an için tarafınıza atanmış aktif bir kapsam geçerliği değerlendirmesi bulunmamaktadır.")
+        cur.close()
+        conn.close()
         return
 
     with st.container(border=True):
-        sec_sinav = st.selectbox("Değerlendirilecek Sınavı Seçin", aktif_sinavlar, key="uzman_kapsam_sinav")
+        sec_sinav = st.selectbox("Size Atanan Değerlendirilecek Sınav", atanan_sinavlar, key="uzman_kapsam_sinav")
 
     df_tos = pd.read_sql_query(
         "SELECT ana_bolum, alt_bolum, kazanimlar, max_puan FROM sinav_tos WHERE sinav_kodu=%s",
@@ -305,10 +328,10 @@ def render_uzman_kapsam_ekrani():
     )
     if df_tos.empty:
         st.warning("Bu sınav için henüz Belirtke Tablosu (ToS) tanımlanmamış.")
-        cur.close(); conn.close()
+        cur.close()
+        conn.close()
         return
 
-    uzman_id = st.session_state["kullanici_adi"]
     cur.execute(
         "SELECT tos_key, puan, yorum FROM kapsam_degerlendirmeleri WHERE sinav_kodu=%s AND uzman_id=%s",
         (sec_sinav, uzman_id),
@@ -337,7 +360,11 @@ def render_uzman_kapsam_ekrani():
         })
 
     df_form = pd.DataFrame(satirlar)
-    durum_mesaj = f"✅ Bu sınav için daha önce kayıtlı değerlendirmeniz var ({len(mevcut_puanlar)} bölüm). Dilerseniz güncelleyebilirsiniz." if mevcut_puanlar else "📝 Bu sınav için henüz değerlendirme kaydetmediniz."
+    durum_mesaj = (
+        f"✅ Bu sınav için daha önce kayıtlı değerlendirmeniz var ({len(mevcut_puanlar)} bölüm). Dilerseniz güncelleyebilirsiniz."
+        if mevcut_puanlar
+        else "📝 Bu sınav için henüz değerlendirme kaydetmediniz."
+    )
     st.caption(durum_mesaj)
 
     with st.form(f"uzman_davis_form_{sec_sinav}"):
@@ -382,16 +409,19 @@ def render_uzman_kapsam_ekrani():
 # 2. ADMIN / TESTING MODERATÖR EKRANI (ANALİTİK RAPORLAR)
 # =========================================================
 def render_admin_kapsam_analizi():
-    tab_uzman, tab_mufredat = st.tabs([
+    tab_uzman, tab_atama, tab_mufredat = st.tabs([
         "📊 Uzman Görüşü Analizi (Davis & Lawshe)",
+        "👥 Sınav – Uzman Atamaları",
         "📚 Müfredat – Sınav Eşleştirme Matrisi",
     ])
 
     conn = get_db_connection()
     cur = conn.cursor()
+    _ensure_atama_table(cur)
+    conn.commit()
 
     # ----------------------------------------------------
-    # ALT SEKME A: DAVIS & LAWSHE RAPORU
+    # ALT SEKME A: DAVIS & LAWSHE RAPORU + PUAN SIFIRLAMA
     # ----------------------------------------------------
     with tab_uzman:
         cur.execute("SELECT sinav_kodu FROM sinavlar ORDER BY sinav_kodu")
@@ -418,7 +448,16 @@ def render_admin_kapsam_analizi():
                 params=(sec_sinav,),
             )
 
-            cur.execute("SELECT kullanici_adi, isim FROM kullanicilar WHERE COALESCE(kapsam_uzmani, FALSE) = TRUE ORDER BY isim")
+            cur.execute(
+                """
+                SELECT a.uzman_id, COALESCE(k.isim, a.uzman_id)
+                FROM kapsam_uzman_atamalari a
+                LEFT JOIN kullanicilar k ON a.uzman_id = k.kullanici_adi
+                WHERE a.sinav_kodu = %s
+                ORDER BY COALESCE(k.isim, a.uzman_id)
+                """,
+                (sec_sinav,),
+            )
             atanmis_uzmanlar = cur.fetchall()
             katilan_idler = set(df_deg["uzman_id"].unique()) if not df_deg.empty else set()
 
@@ -427,10 +466,13 @@ def render_admin_kapsam_analizi():
                     f"{'✅' if uid in katilan_idler else '⏳'} {isim}"
                     for uid, isim in atanmis_uzmanlar
                 )
-                st.caption(f"**Kapsam Uzmanları Katılım Durumu:** {durum_rozetleri}")
+                tamam_say = sum(1 for uid, _ in atanmis_uzmanlar if uid in katilan_idler)
+                st.caption(f"**Bu Sınava Atanan Uzmanlar ({tamam_say}/{len(atanmis_uzmanlar)}):** {durum_rozetleri}")
+            else:
+                st.warning("⚠️ Bu sınava henüz kapsam uzmanı atanmamış. Sağdaki **👥 Sınav – Uzman Atamaları** sekmesinden uzman atayabilirsiniz.")
 
             if df_deg.empty:
-                st.info("Bu sınav için henüz uzman değerlendirmesi girilmemiş. Kapsam Uzmanı yetkili hocalar kendi panellerinden puanlama yaptıkça sonuçlar burada otomatik hesaplanır.")
+                st.info("Bu sınav için henüz uzman değerlendirmesi girilmemiş. Atanan uzmanlar kendi panellerinden puanlama yaptıkça sonuçlar burada otomatik hesaplanır.")
             else:
                 n_uzman = int(df_deg["uzman_id"].nunique())
                 satirlar = []
@@ -446,7 +488,6 @@ def render_admin_kapsam_analizi():
                         continue
                     uygun_say = int((sub["puan"] >= 3).sum())
                     i_cvi = uygun_say / float(n_item)
-                    # Lawshe CVR: 4 (Tamamen Uygun) ve 3 (Uygun) "Gerekli" kabul edilerek veya 4 bazlı gösterim
                     cvr = (uygun_say - (n_item / 2.0)) / (n_item / 2.0)
                     karar = "Uygun" if i_cvi >= 0.80 else "Revize Edilmeli"
                     notlar = " | ".join(
@@ -514,8 +555,94 @@ def render_admin_kapsam_analizi():
                             use_container_width=True,
                         )
 
+                # Değerlendirme Sıfırlama / Deneme Temizleme
+                with st.expander("🗑️ Deneme / Uzman Değerlendirmesi Sıfırla", expanded=False):
+                    uzman_isim_map = dict(zip(df_deg["uzman_id"], df_deg["uzman_isim"]))
+                    c_r1, c_r2 = st.columns([2, 1])
+                    with c_r1:
+                        sil_secim = st.selectbox(
+                            "Sıfırlanacak Kayıt",
+                            ["TÜM UZMANLAR (Bu sınavın tüm değerlendirmeleri)"] + list(uzman_isim_map.keys()),
+                            format_func=lambda x: x if x.startswith("TÜM") else f"{uzman_isim_map.get(x, x)} ({x})",
+                            key=f"kg_reset_sel_{sec_sinav}",
+                        )
+                    onay_sil = st.checkbox(
+                        f"⚠️ {sec_sinav} sınavına ait seçili uzman değerlendirmesini kalıcı olarak silmeyi onaylıyorum.",
+                        key=f"kg_reset_chk_{sec_sinav}",
+                    )
+                    if st.button("🗑️ Seçili Değerlendirmeyi Sıfırla", key=f"kg_reset_btn_{sec_sinav}"):
+                        if not onay_sil:
+                            st.error("Lütfen önce onay kutusunu işaretleyin.")
+                        else:
+                            if sil_secim.startswith("TÜM"):
+                                cur.execute("DELETE FROM kapsam_degerlendirmeleri WHERE sinav_kodu=%s", (sec_sinav,))
+                            else:
+                                cur.execute(
+                                    "DELETE FROM kapsam_degerlendirmeleri WHERE sinav_kodu=%s AND uzman_id=%s",
+                                    (sec_sinav, sil_secim),
+                                )
+                            conn.commit()
+                            st.success("Seçili değerlendirme kaydı sıfırlandı!")
+                            st.rerun()
+
     # ----------------------------------------------------
-    # ALT SEKME B: MÜFREDAT - SINAV EŞLEŞTİRME MATRİSİ
+    # ALT SEKME B: SINAV – UZMAN ATAMALARI (TOPLU MATRİS)
+    # ----------------------------------------------------
+    with tab_atama:
+        st.caption("Her sınavı hangi bağımsız kapsam uzmanlarının değerlendireceğini seçip tek seferde kaydedin. Uzmanlar kendi ekranlarında yalnızca kendilerine atanan sınavları görür.")
+        arsivli_moduller = get_arsivli_moduller(conn)
+        cur.execute("SELECT kullanici_adi, isim FROM kullanicilar WHERE COALESCE(kapsam_uzmani, FALSE) = TRUE ORDER BY isim")
+        uzman_rows = cur.fetchall()
+        uzman_dict = {r[0]: r[1] for r in uzman_rows}
+        uzman_listesi = list(uzman_dict.keys())
+
+        cur.execute("SELECT sinav_kodu FROM sinavlar ORDER BY sinav_kodu")
+        tum_sinavlar = [r[0] for r in cur.fetchall()]
+        arsiv_goster = st.checkbox("Arşivlenmiş modüllerin sınavlarını da göster", value=False, key="kg_atama_arsiv")
+        gosterilecek_sinavlar = tum_sinavlar if arsiv_goster else [s for s in tum_sinavlar if s.split("_")[0] not in arsivli_moduller]
+
+        if not uzman_listesi:
+            st.warning("⚠️ Sistemde henüz 'Kapsam Geçerliği Uzmanı' olarak işaretlenmiş kullanıcı yok. Önce **👥 Kullanıcılar** sekmesinden uzmanları işaretleyin.")
+        elif not gosterilecek_sinavlar:
+            st.info("Atama yapılabilecek aktif sınav bulunmamaktadır.")
+        else:
+            cur.execute("SELECT sinav_kodu, uzman_id FROM kapsam_uzman_atamalari")
+            mevcut_atama_map = {}
+            for sk, uid in cur.fetchall():
+                mevcut_atama_map.setdefault(sk, [])
+                if uid in uzman_dict and uid not in mevcut_atama_map[sk]:
+                    mevcut_atama_map[sk].append(uid)
+
+            with st.form("kg_toplu_uzman_atama_form"):
+                secilen_map = {}
+                for sk in gosterilecek_sinavlar:
+                    c_a1, c_a2 = st.columns([1.3, 3.7])
+                    c_a1.markdown(f"<div style='padding-top:8px; font-weight:700; color:#1A365D;'>📝 {sk}</div>", unsafe_allow_html=True)
+                    secilen_map[sk] = c_a2.multiselect(
+                        f"{sk} Uzmanları",
+                        options=uzman_listesi,
+                        default=mevcut_atama_map.get(sk, []),
+                        format_func=lambda x: uzman_dict.get(x, x),
+                        key=f"kg_ms_{sk}",
+                        label_visibility="collapsed",
+                        placeholder="Bu sınavı değerlendirecek uzmanları seçin...",
+                    )
+
+                if st.form_submit_button("💾 Tüm Sınav – Uzman Atamalarını Kaydet", type="primary", use_container_width=True):
+                    for sk, u_list in secilen_map.items():
+                        cur.execute("DELETE FROM kapsam_uzman_atamalari WHERE sinav_kodu=%s", (sk,))
+                        yeni_rows = [(sk, uid) for uid in dict.fromkeys(u_list)]
+                        if yeni_rows:
+                            cur.executemany(
+                                "INSERT INTO kapsam_uzman_atamalari (sinav_kodu, uzman_id) VALUES (%s, %s)",
+                                yeni_rows,
+                            )
+                    conn.commit()
+                    st.success("Sınav – Kapsam Uzmanı atamaları başarıyla kaydedildi!")
+                    st.rerun()
+
+    # ----------------------------------------------------
+    # ALT SEKME C: MÜFREDAT - SINAV EŞLEŞTİRME MATRİSİ
     # ----------------------------------------------------
     with tab_mufredat:
         st.caption("Modül ve Kur bazlı hedef müfredat (pacing) ağırlıklarını tanımlayın; sistem seçili sınavın gerçek puan dağılımıyla otomatik karşılaştırır.")
@@ -527,11 +654,15 @@ def render_admin_kapsam_analizi():
                 muf_kur = st.selectbox("Kur", ["A1", "A2", "B1", "B2", "PF"], key="muf_kur")
 
         df_muf = pd.read_sql_query(
-            'SELECT ana_bolum AS "Ana Bölüm", kazanim AS "Hedef Kazanım / Konu", hedef_agirlik AS "Hedef Ağırlık (%)" '
-            'FROM mufredat_kazanimlari WHERE modul=%s AND kur=%s ORDER BY id',
+            "SELECT ana_bolum, kazanim, hedef_agirlik FROM mufredat_kazanimlari WHERE modul=%s AND kur=%s ORDER BY id",
             conn,
             params=(muf_modul, muf_kur),
         )
+        df_muf = df_muf.rename(columns={
+            "ana_bolum": "Ana Bölüm",
+            "kazanim": "Hedef Kazanım / Konu",
+            "hedef_agirlik": "Hedef Ağırlık (%)",
+        })
         if df_muf.empty:
             df_muf = pd.DataFrame({
                 "Ana Bölüm": ["Grammar", "Vocabulary"],
@@ -539,7 +670,7 @@ def render_admin_kapsam_analizi():
                 "Hedef Ağırlık (%)": [50.0, 50.0],
             })
 
-        with st.expander(f"✏️ {muf_modul} {muf_kur} Müfredat Kazanım Havuzunu Düzenle", expanded=df_muf.empty):
+        with st.expander(f"✏️ {muf_modul} {muf_kur} Müfredat Kazanım Havuzunu Düzenle", expanded=False):
             edited_muf = st.data_editor(
                 df_muf,
                 num_rows="dynamic",

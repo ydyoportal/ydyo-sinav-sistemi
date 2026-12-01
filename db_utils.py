@@ -77,6 +77,13 @@ def check_and_update_schema():
                 PRIMARY KEY (sinav_kodu, tos_key, uzman_id)
             );
         """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS kapsam_uzman_atamalari (
+                sinav_kodu TEXT NOT NULL,
+                uzman_id TEXT NOT NULL,
+                PRIMARY KEY (sinav_kodu, uzman_id)
+            );
+        """)
         conn.commit()
         cur.close()
         conn.close()
@@ -144,7 +151,7 @@ def get_db_backup_excel():
         tablolar = [
             "sinavlar", "sinav_ayarlari", "sinav_tos", "kullanicilar",
             "ogrenciler", "hoca_atamalari", "notlar", "modul_ayarlari",
-            "mufredat_kazanimlari", "kapsam_degerlendirmeleri"
+            "mufredat_kazanimlari", "kapsam_degerlendirmeleri", "kapsam_uzman_atamalari"
         ]
         for t in tablolar:
             try:
