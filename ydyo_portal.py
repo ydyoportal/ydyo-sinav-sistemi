@@ -425,19 +425,20 @@ else:
             with tab_kullanici:
                 st.subheader("👥 Kullanıcı Yönetimi")
                 conn = get_db_connection()
-                df_kullanicilar = pd.read_sql_query("SELECT kullanici_adi, rol, isim FROM kullanicilar", conn)
+                df_kullanicilar = pd.read_sql_query("SELECT kullanici_adi, rol, isim, COALESCE(kapsam_uzmani, FALSE) AS kapsam_uzmani FROM kullanicilar ORDER BY isim", conn)
 
                 with st.expander("➕ Yeni Kullanıcı Ekle", expanded=False):
                     c_k1, c_k2 = st.columns(2)
                     with c_k1: yeni_k_adi = st.text_input("Kullanıcı Adı (ID)", key="new_id"); yeni_sifre = st.text_input("Şifre", type="password", key="new_pw")
                     with c_k2: yeni_rol = st.selectbox("Rol", ["Öğretim Elemanı", "Testing", "Admin"], key="new_role"); yeni_isim = st.text_input("İsim (Örn: Dr. Ahmet)", key="new_name")
+                    yeni_uzman = st.checkbox("🛡️ Kapsam Geçerliği Uzmanı (Bağımsız Değerlendirici)", value=False, key="new_uzman")
                     if st.button("Yeni Kullanıcıyı Kaydet", type="primary"):
                         if yeni_k_adi and yeni_sifre and yeni_isim:
                             cur = conn.cursor()
                             cur.execute("SELECT kullanici_adi FROM kullanicilar WHERE kullanici_adi=%s", (yeni_k_adi,))
                             if cur.fetchone(): st.error("Bu ID zaten mevcut!")
                             else:
-                                cur.execute("INSERT INTO kullanicilar (kullanici_adi, sifre, rol, isim) VALUES (%s, %s, %s, %s)", (yeni_k_adi, hash_sifre(yeni_sifre), yeni_rol, yeni_isim))
+                                cur.execute("INSERT INTO kullanicilar (kullanici_adi, sifre, rol, isim, kapsam_uzmani) VALUES (%s, %s, %s, %s, %s)", (yeni_k_adi, hash_sifre(yeni_sifre), yeni_rol, yeni_isim, yeni_uzman))
                                 conn.commit(); st.success(f"{yeni_k_adi} eklendi!"); st.rerun()
                         else: st.warning("Tüm alanları doldurunuz.")
 
@@ -454,6 +455,7 @@ else:
                             roller = ["Öğretim Elemanı", "Testing", "Admin"]
                             edit_rol = st.selectbox("Rol", roller, index=roller.index(mevcut_bilgi['rol']) if mevcut_bilgi['rol'] in roller else 0, key=f"e_rol_{duzenlenecek_kullanici}")
                             edit_isim = st.text_input("İsim", value=mevcut_bilgi['isim'], key=f"e_isim_{duzenlenecek_kullanici}")
+                        edit_uzman = st.checkbox("🛡️ Kapsam Geçerliği Uzmanı (Bağımsız Değerlendirici)", value=bool(mevcut_bilgi.get('kapsam_uzmani', False)), key=f"e_uzman_{duzenlenecek_kullanici}")
 
                         if st.button("Bilgileri Güncelle"):
                             cur = conn.cursor()
@@ -461,9 +463,9 @@ else:
                                 cur.execute("SELECT kullanici_adi FROM kullanicilar WHERE kullanici_adi=%s", (edit_id,))
                                 if cur.fetchone(): st.error("Bu ID zaten kullanımda!"); st.stop()
                                 cur.execute("UPDATE hoca_atamalari SET kullanici_adi=%s WHERE kullanici_adi=%s", (edit_id, duzenlenecek_kullanici))
-                                cur.execute("UPDATE kullanicilar SET kullanici_adi=%s, rol=%s, isim=%s WHERE kullanici_adi=%s", (edit_id, edit_rol, edit_isim, duzenlenecek_kullanici))
+                                cur.execute("UPDATE kullanicilar SET kullanici_adi=%s, rol=%s, isim=%s, kapsam_uzmani=%s WHERE kullanici_adi=%s", (edit_id, edit_rol, edit_isim, edit_uzman, duzenlenecek_kullanici))
                             else:
-                                cur.execute("UPDATE kullanicilar SET rol=%s, isim=%s WHERE kullanici_adi=%s", (edit_rol, edit_isim, duzenlenecek_kullanici))
+                                cur.execute("UPDATE kullanicilar SET rol=%s, isim=%s, kapsam_uzmani=%s WHERE kullanici_adi=%s", (edit_rol, edit_isim, edit_uzman, duzenlenecek_kullanici))
                             if edit_pw: cur.execute("UPDATE kullanicilar SET sifre=%s WHERE kullanici_adi=%s", (hash_sifre(edit_pw), edit_id))
                             conn.commit(); st.success("Kullanıcı güncellendi!"); st.rerun()
 

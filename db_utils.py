@@ -49,10 +49,32 @@ def check_and_update_schema():
         cur = conn.cursor()
         cur.execute("ALTER TABLE sinav_tos ADD COLUMN IF NOT EXISTS b_grubu_karsiligi TEXT DEFAULT '';")
         cur.execute("ALTER TABLE sinav_ayarlari ADD COLUMN IF NOT EXISTS kitapcik_turu TEXT DEFAULT 'Çoklu Kitapçık (A ve B)';")
+        cur.execute("ALTER TABLE kullanicilar ADD COLUMN IF NOT EXISTS kapsam_uzmani BOOLEAN DEFAULT FALSE;")
         cur.execute("""
             CREATE TABLE IF NOT EXISTS modul_ayarlari (
                 modul TEXT PRIMARY KEY,
                 arsivli BOOLEAN DEFAULT FALSE
+            );
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS mufredat_kazanimlari (
+                id SERIAL PRIMARY KEY,
+                modul TEXT NOT NULL,
+                kur TEXT NOT NULL,
+                ana_bolum TEXT NOT NULL,
+                kazanim TEXT NOT NULL,
+                hedef_agirlik REAL DEFAULT 0
+            );
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS kapsam_degerlendirmeleri (
+                sinav_kodu TEXT NOT NULL,
+                tos_key TEXT NOT NULL,
+                uzman_id TEXT NOT NULL,
+                puan INTEGER NOT NULL,
+                yorum TEXT DEFAULT '',
+                guncelleme TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (sinav_kodu, tos_key, uzman_id)
             );
         """)
         conn.commit()
@@ -103,11 +125,27 @@ def set_modul_arsiv(modul: str, arsivli: bool, sinavlari_kilitle: bool = False):
     cur.close()
     conn.close()
 
+def is_kapsam_uzmani(kullanici_adi: str) -> bool:
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT COALESCE(kapsam_uzmani, FALSE) FROM kullanicilar WHERE kullanici_adi=%s", (kullanici_adi,))
+        res = cur.fetchone()
+        cur.close()
+        conn.close()
+        return bool(res[0]) if res else False
+    except Exception:
+        return False
+
 def get_db_backup_excel():
     conn = get_db_connection()
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
-        tablolar = ["sinavlar", "sinav_ayarlari", "sinav_tos", "kullanicilar", "ogrenciler", "hoca_atamalari", "notlar", "modul_ayarlari"]
+        tablolar = [
+            "sinavlar", "sinav_ayarlari", "sinav_tos", "kullanicilar",
+            "ogrenciler", "hoca_atamalari", "notlar", "modul_ayarlari",
+            "mufredat_kazanimlari", "kapsam_degerlendirmeleri"
+        ]
         for t in tablolar:
             try:
                 df = pd.read_sql_query(f"SELECT * FROM {t}", conn)

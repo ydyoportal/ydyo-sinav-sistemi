@@ -3,6 +3,7 @@ import pandas as pd
 import io
 import zipfile
 from db_utils import get_db_connection
+from kapsam_gecerliligi import render_admin_kapsam_analizi
 from rapor_motoru import (
     tr_to_eng,
     karne_satirlari_hazirla,
@@ -127,6 +128,7 @@ def render_analitik_raporlar():
             "🏆 Dönem Sonu Konsolide",
             "📡 Canlı Sınav Radarı",
             "📥 OBS Excel Çıktısı",
+            "🛡️ Kapsam Geçerliği",
         ],
         horizontal=True,
         label_visibility="collapsed",
@@ -138,6 +140,12 @@ def render_analitik_raporlar():
     # ----------------------------------------------------
     # 1. CANLI SINAV TAKİP RADARI
     # ----------------------------------------------------
+    if rapor_kapsami == "🛡️ Kapsam Geçerliği":
+        cur.close()
+        conn.close()
+        render_admin_kapsam_analizi()
+        return
+
     if rapor_kapsami == "📡 Canlı Sınav Radarı":
         cur.execute("SELECT sinav_kodu FROM sinavlar ORDER BY sinav_kodu")
         sinavlar = [r[0] for r in cur.fetchall()]

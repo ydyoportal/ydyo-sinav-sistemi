@@ -1,9 +1,20 @@
 import streamlit as st
 import pandas as pd
 import io
-from db_utils import get_db_connection, filtrele_sube_sinavlari, get_arsivli_moduller
+from db_utils import get_db_connection, filtrele_sube_sinavlari, get_arsivli_moduller, is_kapsam_uzmani
+from kapsam_gecerliligi import render_uzman_kapsam_ekrani
 
 def render_hoca_paneli():
+    if is_kapsam_uzmani(st.session_state.get('kullanici_adi', '')):
+        t_not, t_kapsam = st.tabs(['✍️ Sınav Not Girişi', '🛡️ Kapsam Geçerliği Değerlendirmesi'])
+        with t_kapsam:
+            render_uzman_kapsam_ekrani()
+        with t_not:
+            _render_hoca_not_girisi()
+    else:
+        _render_hoca_not_girisi()
+
+def _render_hoca_not_girisi():
     conn = get_db_connection()
     cur = conn.cursor()
 
