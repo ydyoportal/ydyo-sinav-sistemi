@@ -25,10 +25,41 @@ DAVIS_MAP_TO_INT = {s: int(s[0]) for s in DAVIS_SECENEKLERI}
 DAVIS_INT_TO_STR = {int(s[0]): s for s in DAVIS_SECENEKLERI}
 
 ANA_BOLUMLER_LIST = [
-    "Listening I", "Listening II", "Reading I", "Reading II",
-    "Grammar", "Functional Language", "Use of English", "Vocabulary",
-    "Speaking", "Writing"
+    "Listening", "Reading", "Grammar", "Vocabulary",
+    "Use of English", "Functional Language", "Writing", "Speaking"
 ]
+
+
+def _normalize_makro_beceri(bolum_adi: str) -> str:
+    ad = str(bolum_adi or "").strip()
+    low = ad.lower()
+    if low.startswith("listening"):
+        return "Listening"
+    if low.startswith("reading"):
+        return "Reading"
+    if low.startswith("speaking"):
+        return "Speaking"
+    if low.startswith("writing"):
+        return "Writing"
+    if low.startswith("grammar"):
+        return "Grammar"
+    if low.startswith("vocabulary"):
+        return "Vocabulary"
+    if "use of english" in low:
+        return "Use of English"
+    if "functional" in low:
+        return "Functional Language"
+    return ad
+
+
+def _is_ikincil_okuma(ana_bolum: str, alt_bolum: str = "") -> bool:
+    txt = f"{ana_bolum} {alt_bolum}".lower()
+    ikincil_isaretler = [
+        "2. okuma", "3. okuma", "2nd", "3rd",
+        "2. hoca", "3. hoca", "rater 2", "rater 3",
+        "okuma 2", "okuma 3", "(2)", "(3)"
+    ]
+    return any(m in txt for m in ikincil_isaretler)
 
 
 def _kpi_cards_html(items):
@@ -663,6 +694,8 @@ def render_admin_kapsam_analizi():
             "kazanim": "Hedef Kazanım / Konu",
             "hedef_agirlik": "Hedef Ağırlık (%)",
         })
+        if not df_muf.empty:
+            df_muf["Ana Bölüm"] = df_muf["Ana Bölüm"].apply(_normalize_makro_beceri)
         if df_muf.empty:
             df_muf = pd.DataFrame({
                 "Ana Bölüm": ["Grammar", "Vocabulary"],
@@ -703,11 +736,22 @@ def render_admin_kapsam_analizi():
             st.info(f"**{muf_modul}_{muf_kur}** için tanımlanmış sınav bulunamadı.")
         else:
             sec_m_sinav = st.selectbox("Karşılaştırılacak Sınavı Seçin", eslesen_sinavlar, key="muf_sinav_sec")
-            df_tos_m = pd.read_sql_query("SELECT ana_bolum, kazanimlar, max_puan FROM sinav_tos WHERE sinav_kodu=%s", conn, params=(sec_m_sinav,))
+            df_tos_m = pd.read_sql_query("SELECT ana_bolum, alt_bolum, kazanimlar, max_puan FROM sinav_tos WHERE sinav_kodu=%s", conn, params=(sec_m_sinav,))
             if not df_tos_m.empty and not df_muf.empty:
-                toplam_sinav_puan = float(df_tos_m["max_puan"].sum()) or 1.0
-                hedef_grup = df_muf.groupby("Ana Bölüm")["Hedef Ağırlık (%)"].sum().to_dict()
-                gercek_grup = (df_tos_m.groupby("ana_bolum")["max_puan"].sum() / toplam_sinav_puan * 100.0).to_dict()
+                # Çift okuma (2. Okuma / 3. Okuma / 2nd / 3rd) satırlarını ağırlık hesabında mükerrer sayma
+                df_tos_eff = df_tos_m[
+                    ~df_tos_m.apply(lambda r: _is_ikincil_okuma(r["ana_bolum"], r.get("alt_bolum", "")), axis=1)
+                ].copy()
+                if df_tos_eff.empty:
+                    df_tos_eff = df_tos_m.copy()
+
+                df_tos_eff["makro_bolum"] = df_tos_eff["ana_bolum"].apply(_normalize_makro_beceri)
+                df_muf_norm = df_muf.copy()
+                df_muf_norm["makro_bolum"] = df_muf_norm["Ana Bölüm"].apply(_normalize_makro_beceri)
+
+                toplam_sinav_puan = float(df_tos_eff["max_puan"].sum()) or 1.0
+                hedef_grup = df_muf_norm.groupby("makro_bolum")["Hedef Ağırlık (%)"].sum().to_dict()
+                gercek_grup = (df_tos_eff.groupby("makro_bolum")["max_puan"].sum() / toplam_sinav_puan * 100.0).to_dict()
                 tum_bolumler = sorted(set(list(hedef_grup.keys()) + list(gercek_grup.keys())))
 
                 karsilastirma = []
