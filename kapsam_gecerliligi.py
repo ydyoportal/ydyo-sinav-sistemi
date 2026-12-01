@@ -622,9 +622,9 @@ def render_admin_kapsam_analizi():
     with tab_atama:
         st.caption("Her sınavı hangi bağımsız kapsam uzmanlarının değerlendireceğini seçip tek seferde kaydedin. Uzmanlar kendi ekranlarında yalnızca kendilerine atanan sınavları görür.")
         arsivli_moduller = get_arsivli_moduller(conn)
-        cur.execute("SELECT kullanici_adi, isim FROM kullanicilar WHERE COALESCE(kapsam_uzmani, FALSE) = TRUE ORDER BY isim")
+        cur.execute("SELECT kullanici_adi, isim, rol FROM kullanicilar ORDER BY isim")
         uzman_rows = cur.fetchall()
-        uzman_dict = {r[0]: r[1] for r in uzman_rows}
+        uzman_dict = {r[0]: f"{r[1]} ({r[2]})" if r[2] != "Öğretim Elemanı" else r[1] for r in uzman_rows}
         uzman_listesi = list(uzman_dict.keys())
 
         cur.execute("SELECT sinav_kodu FROM sinavlar ORDER BY sinav_kodu")
@@ -633,7 +633,7 @@ def render_admin_kapsam_analizi():
         gosterilecek_sinavlar = tum_sinavlar if arsiv_goster else [s for s in tum_sinavlar if s.split("_")[0] not in arsivli_moduller]
 
         if not uzman_listesi:
-            st.warning("⚠️ Sistemde henüz 'Kapsam Geçerliği Uzmanı' olarak işaretlenmiş kullanıcı yok. Önce **👥 Kullanıcılar** sekmesinden uzmanları işaretleyin.")
+            st.warning("⚠️ Sistemde kayıtlı kullanıcı bulunamadı.")
         elif not gosterilecek_sinavlar:
             st.info("Atama yapılabilecek aktif sınav bulunmamaktadır.")
         else:
@@ -660,16 +660,24 @@ def render_admin_kapsam_analizi():
                     )
 
                 if st.form_submit_button("💾 Tüm Sınav – Uzman Atamalarını Kaydet", type="primary", use_container_width=True):
+                    tum_atanan_uzmanlar = set()
                     for sk, u_list in secilen_map.items():
                         cur.execute("DELETE FROM kapsam_uzman_atamalari WHERE sinav_kodu=%s", (sk,))
-                        yeni_rows = [(sk, uid) for uid in dict.fromkeys(u_list)]
+                        tekil = list(dict.fromkeys(u_list))
+                        tum_atanan_uzmanlar.update(tekil)
+                        yeni_rows = [(sk, uid) for uid in tekil]
                         if yeni_rows:
                             cur.executemany(
                                 "INSERT INTO kapsam_uzman_atamalari (sinav_kodu, uzman_id) VALUES (%s, %s)",
                                 yeni_rows,
                             )
+                    if tum_atanan_uzmanlar:
+                        cur.execute(
+                            "UPDATE kullanicilar SET kapsam_uzmani = TRUE WHERE kullanici_adi = ANY(%s)",
+                            (list(tum_atanan_uzmanlar),),
+                        )
                     conn.commit()
-                    st.success("Sınav – Kapsam Uzmanı atamaları başarıyla kaydedildi!")
+                    st.success("Sınav – Kapsam Uzmanı atamaları kaydedildi ve seçilen hocaların uzman panelleri otomatik aktifleştirildi!")
                     st.rerun()
 
     # ----------------------------------------------------
