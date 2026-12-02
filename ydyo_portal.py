@@ -424,57 +424,87 @@ else:
         if st.session_state['rol'] == "Admin":
             with tab_kullanici:
                 st.subheader("👥 Kullanıcı Yönetimi")
+                if st.session_state.get("kullanici_islem_mesaj"):
+                    _k_msg = st.session_state.pop("kullanici_islem_mesaj")
+                    st.success(_k_msg)
+                    st.toast(_k_msg, icon="✅")
+
                 conn = get_db_connection()
                 df_kullanicilar = pd.read_sql_query("SELECT kullanici_adi, rol, isim, COALESCE(kapsam_uzmani, FALSE) AS kapsam_uzmani FROM kullanicilar ORDER BY isim", conn)
 
                 with st.expander("➕ Yeni Kullanıcı Ekle", expanded=False):
-                    c_k1, c_k2 = st.columns(2)
-                    with c_k1: yeni_k_adi = st.text_input("Kullanıcı Adı (ID)", key="new_id"); yeni_sifre = st.text_input("Şifre", type="password", key="new_pw")
-                    with c_k2: yeni_rol = st.selectbox("Rol", ["Öğretim Elemanı", "Testing", "Admin"], key="new_role"); yeni_isim = st.text_input("İsim (Örn: Dr. Ahmet)", key="new_name")
-                    yeni_uzman = st.checkbox("🛡️ Kapsam Geçerliği Uzmanı (Bağımsız Değerlendirici)", value=False, key="new_uzman")
-                    if st.button("Yeni Kullanıcıyı Kaydet", type="primary"):
-                        if yeni_k_adi and yeni_sifre and yeni_isim:
-                            cur = conn.cursor()
-                            cur.execute("SELECT kullanici_adi FROM kullanicilar WHERE kullanici_adi=%s", (yeni_k_adi,))
-                            if cur.fetchone(): st.error("Bu ID zaten mevcut!")
+                    with st.form("yeni_kullanici_formu", clear_on_submit=True):
+                        c_k1, c_k2 = st.columns(2)
+                        with c_k1:
+                            yeni_k_adi = st.text_input("Kullanıcı Adı (ID)", key="new_id")
+                            yeni_sifre = st.text_input("Şifre", type="password", key="new_pw")
+                        with c_k2:
+                            yeni_rol = st.selectbox("Rol", ["Öğretim Elemanı", "Testing", "Admin"], key="new_role")
+                            yeni_isim = st.text_input("İsim (Örn: Dr. Ahmet)", key="new_name")
+                        yeni_uzman = st.checkbox("🛡️ Kapsam Geçerliği Uzmanı (Bağımsız Değerlendirici)", value=False, key="new_uzman")
+                        if st.form_submit_button("💾 Yeni Kullanıcıyı Kaydet", type="primary"):
+                            if yeni_k_adi and yeni_sifre and yeni_isim:
+                                cur = conn.cursor()
+                                cur.execute("SELECT kullanici_adi FROM kullanicilar WHERE kullanici_adi=%s", (yeni_k_adi,))
+                                if cur.fetchone():
+                                    st.error("Bu ID zaten mevcut!")
+                                else:
+                                    cur.execute("INSERT INTO kullanicilar (kullanici_adi, sifre, rol, isim, kapsam_uzmani) VALUES (%s, %s, %s, %s, %s)", (yeni_k_adi, hash_sifre(yeni_sifre), yeni_rol, yeni_isim, yeni_uzman))
+                                    conn.commit()
+                                    st.session_state["kullanici_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({yeni_isim} eklendi)"
+                                    st.rerun()
                             else:
-                                cur.execute("INSERT INTO kullanicilar (kullanici_adi, sifre, rol, isim, kapsam_uzmani) VALUES (%s, %s, %s, %s, %s)", (yeni_k_adi, hash_sifre(yeni_sifre), yeni_rol, yeni_isim, yeni_uzman))
-                                conn.commit(); st.success(f"{yeni_k_adi} eklendi!"); st.rerun()
-                        else: st.warning("Tüm alanları doldurunuz.")
+                                st.warning("Tüm alanları doldurunuz.")
 
-                with st.expander("✏️ Mevcut Kullanıcıyı Düzenle", expanded=False):
+                with st.expander("✏️ Mevcut Kullanıcıyı Düzenle", expanded=True):
                     if not df_kullanicilar.empty:
-                        duzenlenecek_kullanici = st.selectbox("Düzenlenecek Kullanıcı", df_kullanicilar['kullanici_adi'].tolist())
+                        duzenlenecek_kullanici = st.selectbox(
+                            "Düzenlenecek Kullanıcı",
+                            df_kullanicilar['kullanici_adi'].tolist(),
+                            format_func=lambda x: f"{df_kullanicilar.loc[df_kullanicilar['kullanici_adi'] == x, 'isim'].iloc[0]} ({x})",
+                            key="sec_duzenlenecek_kullanici",
+                        )
                         mevcut_bilgi = df_kullanicilar[df_kullanicilar['kullanici_adi'] == duzenlenecek_kullanici].iloc[0]
 
-                        c_e1, c_e2 = st.columns(2)
-                        with c_e1:
-                            edit_id = st.text_input("Kullanıcı Adı (ID)", value=mevcut_bilgi['kullanici_adi'], key=f"e_id_{duzenlenecek_kullanici}")
-                            edit_pw = st.text_input("Yeni Şifre (Değişmeyecekse BOŞ Bırakın)", type="password", key=f"e_pw_{duzenlenecek_kullanici}")
-                        with c_e2:
-                            roller = ["Öğretim Elemanı", "Testing", "Admin"]
-                            edit_rol = st.selectbox("Rol", roller, index=roller.index(mevcut_bilgi['rol']) if mevcut_bilgi['rol'] in roller else 0, key=f"e_rol_{duzenlenecek_kullanici}")
-                            edit_isim = st.text_input("İsim", value=mevcut_bilgi['isim'], key=f"e_isim_{duzenlenecek_kullanici}")
-                        edit_uzman = st.checkbox("🛡️ Kapsam Geçerliği Uzmanı (Bağımsız Değerlendirici)", value=bool(mevcut_bilgi.get('kapsam_uzmani', False)), key=f"e_uzman_{duzenlenecek_kullanici}")
+                        with st.form(f"edit_user_form_{duzenlenecek_kullanici}"):
+                            c_e1, c_e2 = st.columns(2)
+                            with c_e1:
+                                edit_id = st.text_input("Kullanıcı Adı (ID)", value=mevcut_bilgi['kullanici_adi'], key=f"e_id_{duzenlenecek_kullanici}")
+                                edit_pw = st.text_input("Yeni Şifre (Değişmeyecekse BOŞ Bırakın)", type="password", key=f"e_pw_{duzenlenecek_kullanici}")
+                            with c_e2:
+                                roller = ["Öğretim Elemanı", "Testing", "Admin"]
+                                edit_rol = st.selectbox("Rol", roller, index=roller.index(mevcut_bilgi['rol']) if mevcut_bilgi['rol'] in roller else 0, key=f"e_rol_{duzenlenecek_kullanici}")
+                                edit_isim = st.text_input("İsim", value=mevcut_bilgi['isim'], key=f"e_isim_{duzenlenecek_kullanici}")
+                            edit_uzman = st.checkbox("🛡️ Kapsam Geçerliği Uzmanı (Bağımsız Değerlendirici)", value=bool(mevcut_bilgi.get('kapsam_uzmani', False)), key=f"e_uzman_{duzenlenecek_kullanici}")
 
-                        if st.button("Bilgileri Güncelle"):
-                            cur = conn.cursor()
-                            if edit_id != duzenlenecek_kullanici:
-                                cur.execute("SELECT kullanici_adi FROM kullanicilar WHERE kullanici_adi=%s", (edit_id,))
-                                if cur.fetchone(): st.error("Bu ID zaten kullanımda!"); st.stop()
-                                cur.execute("UPDATE hoca_atamalari SET kullanici_adi=%s WHERE kullanici_adi=%s", (edit_id, duzenlenecek_kullanici))
-                                cur.execute("UPDATE kullanicilar SET kullanici_adi=%s, rol=%s, isim=%s, kapsam_uzmani=%s WHERE kullanici_adi=%s", (edit_id, edit_rol, edit_isim, edit_uzman, duzenlenecek_kullanici))
-                            else:
-                                cur.execute("UPDATE kullanicilar SET rol=%s, isim=%s, kapsam_uzmani=%s WHERE kullanici_adi=%s", (edit_rol, edit_isim, edit_uzman, duzenlenecek_kullanici))
-                            if edit_pw: cur.execute("UPDATE kullanicilar SET sifre=%s WHERE kullanici_adi=%s", (hash_sifre(edit_pw), edit_id))
-                            conn.commit(); st.success("Kullanıcı güncellendi!"); st.rerun()
+                            if st.form_submit_button("💾 Bilgileri Güncelle", type="primary"):
+                                cur = conn.cursor()
+                                if edit_id != duzenlenecek_kullanici:
+                                    cur.execute("SELECT kullanici_adi FROM kullanicilar WHERE kullanici_adi=%s", (edit_id,))
+                                    if cur.fetchone():
+                                        st.error("Bu ID zaten kullanımda!")
+                                        st.stop()
+                                    cur.execute("UPDATE hoca_atamalari SET kullanici_adi=%s WHERE kullanici_adi=%s", (edit_id, duzenlenecek_kullanici))
+                                    cur.execute("UPDATE kullanicilar SET kullanici_adi=%s, rol=%s, isim=%s, kapsam_uzmani=%s WHERE kullanici_adi=%s", (edit_id, edit_rol, edit_isim, edit_uzman, duzenlenecek_kullanici))
+                                else:
+                                    cur.execute("UPDATE kullanicilar SET rol=%s, isim=%s, kapsam_uzmani=%s WHERE kullanici_adi=%s", (edit_rol, edit_isim, edit_uzman, duzenlenecek_kullanici))
+                                if edit_pw:
+                                    cur.execute("UPDATE kullanicilar SET sifre=%s WHERE kullanici_adi=%s", (hash_sifre(edit_pw), edit_id))
+                                conn.commit()
+                                st.session_state["kullanici_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({edit_isim})"
+                                st.rerun()
 
                 st.markdown("**Sistemdeki Kullanıcılar**")
                 st.dataframe(df_kullanicilar, use_container_width=True, hide_index=True)
                 sil_k_adi = st.selectbox("Silinecek Kullanıcı", df_kullanicilar['kullanici_adi'].tolist() if not df_kullanicilar.empty else [])
                 if st.button("Kullanıcıyı Sil") and sil_k_adi:
-                    if sil_k_adi == st.session_state['kullanici_adi']: st.error("Kendinizi silemezsiniz!")
-                    else: conn.cursor().execute("DELETE FROM kullanicilar WHERE kullanici_adi=%s", (sil_k_adi,)); conn.commit(); st.rerun()
+                    if sil_k_adi == st.session_state['kullanici_adi']:
+                        st.error("Kendinizi silemezsiniz!")
+                    else:
+                        conn.cursor().execute("DELETE FROM kullanicilar WHERE kullanici_adi=%s", (sil_k_adi,))
+                        conn.commit()
+                        st.session_state["kullanici_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({sil_k_adi} silindi)"
+                        st.rerun()
                 conn.close()
 
             with tab_atamalar:
