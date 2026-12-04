@@ -4,6 +4,82 @@ import io
 from db_utils import get_db_connection, filtrele_sube_sinavlari, get_arsivli_moduller, is_kapsam_uzmani
 from kapsam_gecerliligi import render_uzman_kapsam_ekrani
 
+
+def _to_float_safe(val):
+    s = str(val if val is not None else "").strip().replace(",", ".")
+    if s in ["", "nan", "None", "<NA>"]:
+        return 0.0
+    try:
+        return float(s)
+    except Exception:
+        return 0.0
+
+
+def _has_entry(val):
+    s = str(val if val is not None else "").strip()
+    return s not in ["", "nan", "None", "<NA>"]
+
+
+def _cift_okuma_etiket(c1: str) -> str:
+    ana = c1.split(" - ")[0].strip()
+    low = ana.lower()
+    if "speaking" in low:
+        return "Speaking (Ort.)"
+    if "writing" in low:
+        return "Writing (Ort.)"
+    for tag in ["(1. Okuma)", "1. Okuma", "1st", "1. Hoca", "(1)", "Okuma 1", "Rater 1"]:
+        ana = ana.replace(tag, "").strip()
+    return f"{ana} (Ort.)" if ana else "Çift Okuma (Ort.)"
+
+
+def _hesapla_cift_okuma_ort(row, c1, c2, c3, tolerans):
+    """Döner: (ortalama_puan, tamamlandi_mi)"""
+    v1 = _to_float_safe(row.get(c1, 0))
+    v2 = _to_float_safe(row.get(c2, 0))
+    has1 = _has_entry(row.get(c1, "")) and v1 > 0
+    has2 = _has_entry(row.get(c2, "")) and v2 > 0
+
+    if not (has1 and has2):
+        # Henüz iki okuma da tamamlanmadı
+        if has1 and not has2:
+            return round(v1, 2), False
+        if has2 and not has1:
+            return round(v2, 2), False
+        return 0.0, False
+
+    if abs(v1 - v2) > tolerans:
+        has3 = bool(c3) and _has_entry(row.get(c3, "")) and _to_float_safe(row.get(c3, 0)) > 0
+        if c3 is not None and not has3:
+            return round((v1 + v2) / 2.0, 2), False
+        if has3:
+            v3 = _to_float_safe(row.get(c3, 0))
+            diff1 = abs(v3 - v1)
+            diff2 = abs(v3 - v2)
+            if diff1 < diff2:
+                return round((v3 + v1) / 2.0, 2), True
+            elif diff2 < diff1:
+                return round((v3 + v2) / 2.0, 2), True
+            else:
+                return round((v3 + max(v1, v2)) / 2.0, 2), True
+    return round((v1 + v2) / 2.0, 2), True
+
+
+def _build_obs_excel(df_kayitli: pd.DataFrame) -> io.BytesIO:
+    obs_listesi = []
+    if "Ogrenci_No" in df_kayitli.columns and "Sınav Notu" in df_kayitli.columns:
+        for _, row in df_kayitli.iterrows():
+            ogr_no = str(row["Ogrenci_No"]).strip()
+            notu = row["Sınav Notu"]
+            if ogr_no and ogr_no.lower() != "nan":
+                obs_listesi.append({"Öğrenci No": ogr_no, "Notu": notu})
+    df_obs = pd.DataFrame(obs_listesi).sort_values(by="Öğrenci No") if obs_listesi else pd.DataFrame(columns=["Öğrenci No", "Notu"])
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        df_obs.to_excel(writer, index=False, sheet_name="OBS_Aktarim")
+    buffer.seek(0)
+    return buffer
+
+
 def render_hoca_paneli():
     if is_kapsam_uzmani(st.session_state.get('kullanici_adi', '')):
         t_not, t_kapsam = st.tabs(['✍️ Sınav Not Girişi', '🛡️ Kapsam Geçerliği Değerlendirmesi'])
@@ -13,6 +89,7 @@ def render_hoca_paneli():
             _render_hoca_not_girisi()
     else:
         _render_hoca_not_girisi()
+
 
 def _render_hoca_not_girisi():
     conn = get_db_connection()
@@ -108,15 +185,24 @@ def _render_hoca_not_girisi():
             if c3_match:
                 islenenler.add(c3_match)
 
+    # Sınıf hocasından gizlenecek çift okuma alt sütunları ve bunların yerine gösterilecek salt-okunur ortalama sütunları
+    gizli_cift_sutunlar = set(islenenler)
+    cift_ort_etiketler = []
+    kullanilan_etiket = set()
+    for c1, c2, c3 in cift_okumalar:
+        etk = _cift_okuma_etiket(c1)
+        if etk in kullanilan_etiket:
+            etk = f"{etk} ({c1.split('-')[-1].strip()})"
+        kullanilan_etiket.add(etk)
+        cift_ort_etiketler.append((etk, c1, c2, c3))
+
     ort_mesaj = None
-    if cift_okumalar:
-        eslesen_isimler = []
-        for c1, c2, c3 in cift_okumalar:
-            isim = f"**{c1.split('-')[-1].strip()}** & **{c2.split('-')[-1].strip()}**"
-            if c3:
-                isim += f" *(Gerekirse {c3.split('-')[-1].strip()})*"
-            eslesen_isimler.append(isim)
-        ort_mesaj = "🤖 **Sistem Zekası Aktif:** Şu okumalar otomatik olarak eşleştirildi ve ortalamaları alınacaktır: " + " | ".join(eslesen_isimler)
+    if cift_ort_etiketler:
+        etk_isimleri = ", ".join(f"**{etk}**" for etk, _, _, _ in cift_ort_etiketler)
+        ort_mesaj = (
+            f"🛡️ **Merkezi Çift Okuma Koruması:** {etk_isimleri} puanları Ölçme & Değerlendirme Ofisi tarafından arka planda girilir. "
+            "Tabloda yalnızca salt okunur **ortalama** puanı görebilirsiniz; tüm girişler tamamlandığında **OBS Excel İndirme** butonu otomatik açılır."
+        )
 
     safe_b_map = {}
     reverse_b_map = {}
@@ -172,7 +258,20 @@ def _render_hoca_not_girisi():
         else:
             df_giris[nc] = df_giris[nc].apply(lambda x: str(x).replace(".", ",") if pd.notnull(x) else "")
 
-    skill_cols_in_order = current_tos_cols
+    # Sınıf hocasının düzenleyeceği sütunlar (çift okuma alt sütunları hariç)
+    hoca_skill_cols = [c for c in current_tos_cols if c not in gizli_cift_sutunlar]
+    ort_col_names = [etk for etk, _, _, _ in cift_ort_etiketler]
+
+    # Salt-okunur ortalama sütunlarını ve OBS hazırlık durumunu hesapla
+    obs_hazir = False
+    obs_engel_nedeni = ""
+
+    if not df_giris.empty:
+        for etk, c1, c2, c3 in cift_ort_etiketler:
+            df_giris[etk] = [
+                _hesapla_cift_okuma_ort(r, c1, c2, c3, tolerans)[0] if bool(r.get("Sınava Girdi", True)) else 0.0
+                for _, r in df_giris.iterrows()
+            ]
 
     total_ogr = len(df_giris)
     if total_ogr > 0:
@@ -192,56 +291,73 @@ def _render_hoca_not_girisi():
         )
         st.progress(tamamlanma_yuzdesi, text=f"Sınıf Notlandırma İlerlemesi: %{tamamlanma_yuzdesi}")
 
+        # OBS Excel İndirme Kilidi Kontrolü
+        if not kaydedilmis_veri:
+            obs_hazir = False
+            obs_engel_nedeni = "OBS Excel çıktısı alabilmek için önce notları buluta kaydetmelisiniz."
+        else:
+            aktif_rows = df_giris[df_giris["Sınava Girdi"] == True]
+            if aktif_rows.empty:
+                obs_hazir = True
+            else:
+                eksik_hoca = 0
+                if hoca_skill_cols:
+                    for _, r in aktif_rows.iterrows():
+                        if all(_to_float_safe(r.get(c, 0)) == 0.0 for c in hoca_skill_cols):
+                            eksik_hoca += 1
+
+                eksik_cift = 0
+                if cift_ort_etiketler:
+                    for _, r in aktif_rows.iterrows():
+                        for _, c1, c2, c3 in cift_ort_etiketler:
+                            _, ok_mi = _hesapla_cift_okuma_ort(r, c1, c2, c3, tolerans)
+                            if not ok_mi:
+                                eksik_cift += 1
+                                break
+
+                if eksik_hoca > 0:
+                    obs_hazir = False
+                    obs_engel_nedeni = f"Şubede sınava giren {eksik_hoca} öğrencinin henüz not girişi tamamlanmamış. Tüm notlar kaydedildiğinde OBS Excel butonu aktif olacaktır."
+                elif eksik_cift > 0:
+                    obs_hazir = False
+                    obs_engel_nedeni = f"Speaking / Writing çift okuma girişleri ({eksik_cift} öğrenci) henüz tamamlanmadığı için OBS Excel çıktısı pasiftir. Tüm not girişleri tamamlandığında otomatik açılacaktır."
+                else:
+                    obs_hazir = True
+
     def _hesapla_ve_kaydet(girilen_notlar_df):
         hatalar = []
-        df_to_save = df_giris.copy()
-        df_to_save.update(girilen_notlar_df)
+        df_to_save = df_giris.drop(columns=ort_col_names, errors="ignore").copy()
 
-        processed_cols = set()
-        for c1, c2, c3 in cift_okumalar:
-            processed_cols.update([c1, c2])
-            if c3: processed_cols.add(c3)
+        # Yalnızca hoca düzenleyebilir sütunları güncelle; gizli çift okuma sütunlarını (Testing/Admin verisi) koru!
+        guncellenecek_sutunlar = [
+            c for c in girilen_notlar_df.columns
+            if c not in ort_col_names and c not in gizli_cift_sutunlar and c != "Sınav Notu"
+        ]
+        df_to_save.update(girilen_notlar_df[guncellenecek_sutunlar])
 
         for col in max_puan_sozlugu.keys():
-            df_to_save[col] = pd.to_numeric(df_to_save[col].astype(str).str.replace(',', '.').replace(['', 'nan', 'None', '<NA>'], '0'), errors='coerce').fillna(0.0)
+            df_to_save[col] = pd.to_numeric(
+                df_to_save[col].astype(str).str.replace(',', '.').replace(['', 'nan', 'None', '<NA>'], '0'),
+                errors='coerce'
+            ).fillna(0.0)
 
         df_to_save["Sınav Notu"] = 0.0
 
         for idx, row in df_to_save.iterrows():
             if row.get("Sınava Girdi", True):
                 ogrenci_toplam = 0.0
-                for c, m_puan in max_puan_sozlugu.items():
+                # Max puan kontrolü (sadece hocanın girdiği sütunlar için)
+                for c in hoca_skill_cols:
+                    m_puan = max_puan_sozlugu[c]
                     val = df_to_save.at[idx, c]
                     if val > m_puan:
                         hatalar.append(f"**{row.get('Ogrenci_No', '')}**: '{c.split('-')[-1].strip()}' notu ({val}), max ({m_puan}) aşıyor!")
+                    ogrenci_toplam += val
 
-                for c1, c2, c3 in cift_okumalar:
-                    v1 = df_to_save.at[idx, c1]
-                    v2 = df_to_save.at[idx, c2]
-                    has_v3 = False
-                    v3 = 0.0
-                    if c3:
-                        v3_raw = str(girilen_notlar_df.at[idx, c3]).strip() if c3 in girilen_notlar_df.columns else ""
-                        has_v3 = v3_raw not in ["", "nan", "None", "<NA>"]
-                        v3 = df_to_save.at[idx, c3]
-
-                    if abs(v1 - v2) > tolerans:
-                        if not has_v3 and c3 is not None:
-                            hatalar.append(f"**{row.get('Ogrenci_No', '')}**: {c1.split('-')[-1].strip()} okumalar arası fark ({abs(v1-v2)}), {tolerans} puanlık toleransı aşıyor! 3. Okuma girilmelidir.")
-                        elif has_v3:
-                            diff1 = abs(v3 - v1)
-                            diff2 = abs(v3 - v2)
-                            if diff1 < diff2: ogrenci_toplam += (v3 + v1) / 2.0
-                            elif diff2 < diff1: ogrenci_toplam += (v3 + v2) / 2.0
-                            else: ogrenci_toplam += (v3 + max(v1, v2)) / 2.0
-                        else:
-                            ogrenci_toplam += (v1 + v2) / 2.0
-                    else:
-                        ogrenci_toplam += (v1 + v2) / 2.0
-
-                for c in max_puan_sozlugu.keys():
-                    if c not in processed_cols:
-                        ogrenci_toplam += df_to_save.at[idx, c]
+                # Arka plandaki çift okuma ortalamalarını toplama ekle (hoca kaydetmesini engellemeden)
+                for _, c1, c2, c3 in cift_ort_etiketler:
+                    ort_p, _ = _hesapla_cift_okuma_ort(df_to_save.loc[idx], c1, c2, c3, tolerans)
+                    ogrenci_toplam += ort_p
 
                 df_to_save.at[idx, "Sınav Notu"] = round(ogrenci_toplam, 2)
             else:
@@ -276,7 +392,7 @@ def _render_hoca_not_girisi():
                 }
                 y_df = st.data_editor(df_giris, column_order=["Ogrenci_No", "Ad_Soyad", "Sınava Girdi", "Kitapçık"], column_config=col_conf_yok, use_container_width=True, disabled=is_locked)
                 if st.form_submit_button("💾 1. Aşamayı Kaydet (Yoklama ve Kitapçıklar)", type="primary", disabled=is_locked):
-                    df_to_save = df_giris.copy()
+                    df_to_save = df_giris.drop(columns=ort_col_names, errors="ignore").copy()
                     df_to_save["Sınava Girdi"] = y_df["Sınava Girdi"]
                     df_to_save["Kitapçık"] = y_df["Kitapçık"]
                     cur.execute("""INSERT INTO notlar (sinav_kodu, sube, veri_json) VALUES (%s, %s, %s) ON CONFLICT (sinav_kodu, sube) DO UPDATE SET veri_json = EXCLUDED.veri_json;""", (secilen_islem_sinavi, secilen_sube, df_to_save.to_json(orient="records")))
@@ -287,16 +403,16 @@ def _render_hoca_not_girisi():
         with tab_notlar:
             gorunum = st.radio("Not Giriş Modu (Excel'deki sıralamanıza göre seçin):", ["👥 Tüm Sınıf (Karma Görünüm)", "📘 Sadece A Kitapçığı Alanlar", "📕 Sadece B Kitapçığı Alanlar"], horizontal=True)
             df_view = df_giris.copy()
+            gosterilecek_sutunlar = base_cols + hoca_skill_cols + ort_col_names
 
             if "A Kitapçığı" in gorunum:
-                df_view = df_view[df_view["Kitapçık"] == "A"].copy()
-                df_view = df_view[base_cols + skill_cols_in_order]
+                df_view = df_view[df_view["Kitapçık"] == "A"][gosterilecek_sutunlar].copy()
             elif "B Kitapçığı" in gorunum:
-                df_view = df_view[df_view["Kitapçık"] == "B"].copy()
-                active_safe_map = {k: v for k, v in safe_b_map.items() if k in df_view.columns}
+                df_view = df_view[df_view["Kitapçık"] == "B"][gosterilecek_sutunlar].copy()
+                active_safe_map = {k: v for k, v in safe_b_map.items() if k in hoca_skill_cols}
                 df_view = df_view.rename(columns=active_safe_map)
-                skill_cols = [c for c in df_view.columns if c not in base_cols]
-                df_view = df_view[base_cols + skill_cols]
+            else:
+                df_view = df_view[gosterilecek_sutunlar].copy()
 
             if df_view.empty:
                 st.warning("⚠️ Seçtiğiniz filtreye uygun öğrenci bulunamadı. Lütfen önce 1. Aşamadan öğrencilere o kitapçığı atayıp atamadığınızı kontrol edin.")
@@ -311,7 +427,9 @@ def _render_hoca_not_girisi():
                     "Sınav Notu": st.column_config.NumberColumn("Sınav Notu", disabled=True)
                 }
                 for c in df_view.columns:
-                    if c not in base_cols:
+                    if c in ort_col_names:
+                        col_conf_not[c] = st.column_config.NumberColumn(c, disabled=True, format="%.2f")
+                    elif c not in base_cols:
                         col_conf_not[c] = st.column_config.TextColumn(c)
 
                 with st.form("hoca_veri_giris_formu"):
@@ -324,7 +442,7 @@ def _render_hoca_not_girisi():
                     _hesapla_ve_kaydet(girilen_notlar_df)
     else:
         base_cols_tek = ["Ogrenci_No", "Ad_Soyad", "Sınava Girdi", "Sınav Notu"]
-        df_view = df_giris[base_cols_tek + skill_cols_in_order].copy()
+        df_view = df_giris[base_cols_tek + hoca_skill_cols + ort_col_names].copy()
 
         if ort_mesaj:
             st.info(ort_mesaj)
@@ -336,7 +454,9 @@ def _render_hoca_not_girisi():
             "Sınav Notu": st.column_config.NumberColumn("Sınav Notu", disabled=True)
         }
         for c in df_view.columns:
-            if c not in base_cols_tek:
+            if c in ort_col_names:
+                col_conf_not[c] = st.column_config.NumberColumn(c, disabled=True, format="%.2f")
+            elif c not in base_cols_tek:
                 col_conf_not[c] = st.column_config.TextColumn(c)
 
         st.info("Bu sınav **Tek Kitapçık** olarak yapılandırılmıştır. Tüm notları doğrudan aşağıdaki tabloya girebilirsiniz.")
@@ -347,6 +467,31 @@ def _render_hoca_not_girisi():
 
         if kaydet_btn and not is_locked:
             _hesapla_ve_kaydet(girilen_notlar_df)
+
+    # ----------------------------------------------------
+    # OBS NOT AKTARIM EXCEL ÇIKTISI (AKILLI KİLİT İLE)
+    # ----------------------------------------------------
+    if total_ogr > 0:
+        st.divider()
+        with st.container(border=True):
+            c_obs1, c_obs2 = st.columns([2.2, 1.3])
+            with c_obs1:
+                st.markdown("**📥 OBS Not Aktarım Çıktısı (Öğrenci No + Notu)**")
+                if obs_hazir:
+                    st.caption(f"✅ {secilen_sube} şubesine ait tüm not girişleri tamamlandı. OBS'ye doğrudan yükleyebilirsiniz.")
+                else:
+                    st.caption(f"🔒 {obs_engel_nedeni}")
+            with c_obs2:
+                obs_buf = _build_obs_excel(df_giris) if obs_hazir else io.BytesIO()
+                st.download_button(
+                    "📥 OBS İçin Excel İndir",
+                    data=obs_buf,
+                    file_name=f"OBS_{secilen_islem_sinavi}_{secilen_sube}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary" if obs_hazir else "secondary",
+                    disabled=not obs_hazir,
+                    use_container_width=True,
+                )
 
     cur.close()
     conn.close()
