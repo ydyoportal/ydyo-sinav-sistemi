@@ -1,0 +1,47 @@
+name: Keep Streamlit App Awake
+
+on:
+  schedule:
+    # Her gün Türkiye saatiyle 07:30 (UTC 04:30) ve 19:30 (UTC 16:30)
+    - cron: '30 4,16 * * *'
+  workflow_dispatch: # GitHub Actions sekmesinden manuel test için
+
+jobs:
+  wake-up:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Playwright & Chromium
+        run: |
+          pip install playwright
+          playwright install chromium
+
+      - name: Visit and Keep App Awake
+        run: |
+          python - <<'EOF'
+          from playwright.sync_api import sync_playwright
+
+          URL = "https://ktoydyo.streamlit.app/"
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              page = browser.new_page()
+              page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+              page.wait_for_timeout(10000)
+
+              # Uygulama zaten uykudaysa "Yes, get this app back up!" butonuna tıkla
+              wake_btn = page.locator("button:has-text('Yes, get this app back up')")
+              if wake_btn.count() > 0:
+                  print("App was sleeping. Clicking wake-up button...")
+                  wake_btn.first.click()
+                  page.wait_for_timeout(35000)
+              else:
+                  print("App is already awake and active.")
+
+              print("Page title:", page.title())
+              browser.close()
+          EOF
