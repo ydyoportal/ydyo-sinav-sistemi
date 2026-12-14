@@ -62,6 +62,14 @@ def _analitik_css_uygula():
         ".an-status-ok { background: #DCFCE7; color: #166534; padding: 2px 10px; border-radius: 12px; font-size: 11px; font-weight: 700; }"
         ".an-status-mid { background: #FEF9C3; color: #854D0E; padding: 2px 10px; border-radius: 12px; font-size: 11px; font-weight: 700; }"
         ".an-status-low { background: #FEE2E2; color: #991B1B; padding: 2px 10px; border-radius: 12px; font-size: 11px; font-weight: 700; }"
+        ".an-radar-group { background: var(--card-bg, #FFFFFF); border: 1px solid var(--border-col, #E2E8F0);"
+        "border-top: 3px solid #1A365D; border-radius: 10px; padding: 14px 18px; margin-bottom: 14px;"
+        "box-shadow: 0 2px 6px rgba(26, 54, 93, 0.05); }"
+        ".an-radar-group-head { display: flex; justify-content: space-between; align-items: center;"
+        "padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border-col, #E2E8F0); gap: 10px; flex-wrap: wrap; }"
+        ".an-radar-sub-row { padding: 7px 2px; border-bottom: 1px dashed var(--border-col, #E2E8F0); }"
+        ".an-radar-sub-row:last-child { border-bottom: none; padding-bottom: 2px; }"
+        ".an-radar-sub-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; gap: 10px; flex-wrap: wrap; }"
         "</style>",
         unsafe_allow_html=True,
     )
@@ -224,98 +232,210 @@ def render_analitik_raporlar():
         return
 
     # ----------------------------------------------------
-    # 1. CANLI SINAV TAKİP RADARI (MODÜL -> ŞUBE -> SINAV)
+    # 1. CANLI SINAV TAKİP RADARI (MODÜL -> ŞUBE -> SINAV ADI)
     # ----------------------------------------------------
     if rapor_kapsami == "📡 Canlı Sınav Radarı":
-        with st.container(border=True):
-            ilgili_modul, sec_sube_r, sec_sinav = _kademeli_modul_sube_sinav(
-                cur, "radar", allow_all_sube=True, only_with_notes=False
-            )
-        if sec_sinav:
-            if sec_sube_r == "Tüm Şubeler":
-                cur.execute(
-                    "SELECT h.sube, h.kullanici_adi, k.isim FROM hoca_atamalari h "
-                    "LEFT JOIN kullanicilar k ON h.kullanici_adi = k.kullanici_adi WHERE h.modul=%s",
-                    (ilgili_modul,),
-                )
-            else:
-                cur.execute(
-                    "SELECT h.sube, h.kullanici_adi, k.isim FROM hoca_atamalari h "
-                    "LEFT JOIN kullanicilar k ON h.kullanici_adi = k.kullanici_adi WHERE h.modul=%s AND h.sube=%s",
-                    (ilgili_modul, sec_sube_r),
-                )
-            hoca_atamalari = cur.fetchall()
+        cur.execute("SELECT sinav_kodu FROM sinavlar ORDER BY sinav_kodu")
+        tum_sinavlar_r = [r[0] for r in cur.fetchall()]
+        if not tum_sinavlar_r:
+            st.warning("Sistemde kayıtlı sınav bulunmuyor.")
+        else:
+            moduller_r = sorted(set(s.split("_")[0] for s in tum_sinavlar_r))
+            with st.container(border=True):
+                cr1, cr2 = st.columns([1.4, 2.0])
+                with cr1:
+                    sec_modul_r = st.selectbox(
+                        "Modül Seçin",
+                        moduller_r,
+                        index=len(moduller_r) - 1,
+                        key="radar_modul_tek",
+                    )
+                with cr2:
+                    st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+                    sadece_eksikler = st.checkbox(
+                        "Sadece tamamlanmayan şube / sınavları göster",
+                        value=False,
+                        key="radar_sadece_eksik",
+                    )
 
-            if not hoca_atamalari:
-                st.info("Bu modül / şube için atanmış sınıf/hoca bulunmuyor.")
+            modul_sinavlari = sorted(s for s in tum_sinavlar_r if s.split("_")[0] == sec_modul_r)
+
+            cur.execute(
+                "SELECT UPPER(TRIM(sube)), COUNT(*) FROM ogrenciler "
+                "WHERE modul=%s AND sube IS NOT NULL AND TRIM(sube) != '' "
+                "GROUP BY UPPER(TRIM(sube)) ORDER BY UPPER(TRIM(sube))",
+                (sec_modul_r,),
+            )
+            sube_ogr_counts = {r[0]: int(r[1]) for r in cur.fetchall()}
+
+            try:
+                cur.execute(
+                    """
+                    SELECT UPPER(TRIM(h.sube)), COALESCE(k.isim, h.kullanici_adi) AS isim,
+                           BOOL_OR(COALESCE(h.sinif_danismani, FALSE)) AS sinif_danismani
+                    FROM hoca_atamalari h
+                    LEFT JOIN kullanicilar k ON h.kullanici_adi = k.kullanici_adi
+                    WHERE h.modul=%s AND h.sube IS NOT NULL AND TRIM(h.sube) != ''
+                    GROUP BY UPPER(TRIM(h.sube)), h.kullanici_adi, k.isim
+                    ORDER BY UPPER(TRIM(h.sube)), sinif_danismani DESC, isim
+                    """,
+                    (sec_modul_r,),
+                )
+                atama_rows_r = cur.fetchall()
+            except Exception:
+                conn.rollback()
+                cur.execute(
+                    """
+                    SELECT UPPER(TRIM(h.sube)), COALESCE(k.isim, h.kullanici_adi) AS isim, FALSE
+                    FROM hoca_atamalari h
+                    LEFT JOIN kullanicilar k ON h.kullanici_adi = k.kullanici_adi
+                    WHERE h.modul=%s AND h.sube IS NOT NULL AND TRIM(h.sube) != ''
+                    ORDER BY UPPER(TRIM(h.sube)), isim
+                    """,
+                    (sec_modul_r,),
+                )
+                atama_rows_r = cur.fetchall()
+
+            sube_danisman_map = {}
+            atama_subeleri = set()
+            for sb, h_isim, is_d in atama_rows_r:
+                atama_subeleri.add(sb)
+                if is_d:
+                    sube_danisman_map.setdefault(sb, [])
+                    if h_isim not in sube_danisman_map[sb]:
+                        sube_danisman_map[sb].append(h_isim)
+
+            cur.execute("SELECT sinav_kodu, UPPER(TRIM(sube)), veri_json FROM notlar WHERE sinav_kodu LIKE %s", (f"{sec_modul_r}_%",))
+            notlar_map = {(r[0], r[1]): r[2] for r in cur.fetchall()}
+
+            tum_subeler_r = sorted(set(sube_ogr_counts.keys()) | atama_subeleri | {sb for (_, sb) in notlar_map.keys()})
+
+            if not tum_subeler_r:
+                st.info(f"**{sec_modul_r}** modülünde kayıtlı şube bulunmuyor.")
             else:
                 st.markdown(
                     _banner_html(
-                        f"{sec_sinav.replace('_', ' ')} — Canlı Veri Giriş Takibi",
-                        f"Modül: {ilgili_modul} · Kapsam: {sec_sube_r} · Anlık notlandırma ilerlemesi",
-                        f"{len(hoca_atamalari)} Kayıt",
+                        f"{sec_modul_r} Modülü — Canlı Sınav Radarı",
+                        "Şube bazlı ve alt kırılımda sınav adına göre sıralı tamamlanma takibi (Sınava girmedi işaretlenen öğrenciler tamamlanmış sayılır)",
+                        f"{len(tum_subeler_r)} Şube · {len(modul_sinavlari)} Sınav",
                     ),
                     unsafe_allow_html=True,
                 )
-                tamamlanan_sube = 0
+
+                toplam_sinav_kaydi = 0
+                tamamlanan_sinav_kaydi = 0
                 toplam_ogr_all = 0
-                okunan_ogr_all = 0
-                radar_kartlari = []
-                gorulen_subeler = set()
+                islenen_ogr_all = 0
+                grup_kartlari = []
 
-                for sube, k_adi, hoca_isim in sorted(hoca_atamalari, key=lambda x: x[0]):
-                    if sube in gorulen_subeler:
+                for sube in tum_subeler_r:
+                    sube_sinavlari = filtrele_sube_sinavlari(modul_sinavlari, sec_modul_r, sube)
+                    ek_not_sinavlari = [sk for (sk, sb) in notlar_map.keys() if sb == sube and sk not in sube_sinavlari]
+                    sube_sinavlari = sorted(set(sube_sinavlari + ek_not_sinavlari))
+                    if not sube_sinavlari:
                         continue
-                    gorulen_subeler.add(sube)
-                    cur.execute("SELECT COUNT(*) FROM ogrenciler WHERE modul=%s AND sube=%s", (ilgili_modul, sube))
-                    toplam_ogrenci = cur.fetchone()[0]
 
-                    cur.execute("SELECT veri_json FROM notlar WHERE sinav_kodu=%s AND sube=%s", (sec_sinav, sube))
-                    not_verisi = cur.fetchone()
+                    toplam_ogrenci = sube_ogr_counts.get(sube, 0)
+                    dan_list = sube_danisman_map.get(sube, [])
+                    dan_etiket = f"🎓 Danışman: {', '.join(dan_list)}" if dan_list else "Danışman atanmadı"
 
-                    okunan_ogrenci = 0
-                    if not_verisi:
-                        df_not = pd.read_json(io.StringIO(not_verisi[0]))
-                        if "Sınav Notu" in df_not.columns:
-                            okunan_ogrenci = len(df_not[df_not["Sınav Notu"] > 0])
+                    sube_tamam_say = 0
+                    sube_satir_html = []
 
-                    yuzde = min(int((okunan_ogrenci / toplam_ogrenci) * 100), 100) if toplam_ogrenci > 0 else 0
-                    if yuzde >= 100 and toplam_ogrenci > 0:
-                        tamamlanan_sube += 1
-                    toplam_ogr_all += toplam_ogrenci
-                    okunan_ogr_all += okunan_ogrenci
+                    for sk in sube_sinavlari:
+                        v_json = notlar_map.get((sk, sube))
+                        notlanan_say = 0
+                        girmeyen_say = 0
+                        kayit_satir_say = 0
 
-                    if yuzde >= 100:
-                        st_badge = '<span class="an-status-ok">Tamamlandı</span>'
-                    elif yuzde > 0:
-                        st_badge = '<span class="an-status-mid">Devam Ediyor</span>'
-                    else:
-                        st_badge = '<span class="an-status-low">Başlanmadı</span>'
+                        if v_json:
+                            df_not = pd.read_json(io.StringIO(v_json))
+                            kayit_satir_say = len(df_not)
+                            if "Sınava Girdi" in df_not.columns:
+                                girdi_ser = df_not["Sınava Girdi"].apply(
+                                    lambda x: False if str(x).strip().lower() in ["false", "0", "0.0"] or x is False else True
+                                )
+                            else:
+                                girdi_ser = pd.Series([True] * len(df_not), index=df_not.index)
 
-                    bar_col = _bar_color(yuzde)
-                    radar_kartlari.append(
-                        f'<div class="an-radar-card">'
-                        f'<div class="an-radar-top">'
-                        f'<div><strong style="color:var(--heading-col, #1A365D); font-size:14px;">{sube}</strong> '
-                        f'<span style="color:var(--text-muted, #64748B); font-size:12.5px;">· {hoca_isim or k_adi}</span></div>'
-                        f'<div style="display:flex; align-items:center; gap:10px;">'
-                        f'<span style="font-size:12.5px; font-weight:600; color:var(--text-main, #334155);">{okunan_ogrenci} / {toplam_ogrenci} (%{yuzde})</span>'
-                        f'{st_badge}</div>'
+                            not_ser = (
+                                pd.to_numeric(df_not["Sınav Notu"], errors="coerce").fillna(0.0)
+                                if "Sınav Notu" in df_not.columns
+                                else pd.Series([0.0] * len(df_not), index=df_not.index)
+                            )
+                            girmeyen_say = int((~girdi_ser).sum())
+                            notlanan_say = int((girdi_ser & (not_ser > 0)).sum())
+
+                        payda = max(toplam_ogrenci, kayit_satir_say)
+                        islenen_ogr = min(notlanan_say + girmeyen_say, payda) if payda > 0 else 0
+                        yuzde = min(int(round((islenen_ogr / payda) * 100)), 100) if payda > 0 else 0
+                        tamam_mi = (payda > 0 and islenen_ogr >= payda)
+
+                        toplam_sinav_kaydi += 1
+                        toplam_ogr_all += payda
+                        islenen_ogr_all += islenen_ogr
+                        if tamam_mi:
+                            tamamlanan_sinav_kaydi += 1
+                            sube_tamam_say += 1
+
+                        if sadece_eksikler and tamam_mi:
+                            continue
+
+                        if tamam_mi:
+                            st_badge = '<span class="an-status-ok">Tamamlandı</span>'
+                        elif islenen_ogr > 0:
+                            st_badge = '<span class="an-status-mid">Devam Ediyor</span>'
+                        else:
+                            st_badge = '<span class="an-status-low">Başlanmadı</span>'
+
+                        if girmeyen_say > 0:
+                            detay_txt = f"{notlanan_say} Not + {girmeyen_say} Girmedi · {islenen_ogr}/{payda} (%{yuzde})"
+                        else:
+                            detay_txt = f"{islenen_ogr} / {payda} (%{yuzde})"
+
+                        bar_col = _bar_color(yuzde)
+                        sube_satir_html.append(
+                            f'<div class="an-radar-sub-row">'
+                            f'<div class="an-radar-sub-top">'
+                            f'<div style="font-size:13px; font-weight:600; color:var(--text-main, #1E293B);">📝 {sk.replace("_", " ")}</div>'
+                            f'<div style="display:flex; align-items:center; gap:10px;">'
+                            f'<span style="font-size:12px; font-weight:600; color:var(--text-muted, #64748B);">{detay_txt}</span>'
+                            f'{st_badge}</div>'
+                            f'</div>'
+                            f'<div class="an-bar-bg"><div class="an-bar-fill" style="width:{yuzde}%; background:{bar_col};"></div></div>'
+                            f'</div>'
+                        )
+
+                    if not sube_satir_html:
+                        continue
+
+                    sube_ozet_cls = "an-status-ok" if sube_tamam_say == len(sube_sinavlari) else ("an-status-mid" if sube_tamam_say > 0 else "an-status-low")
+                    grup_kartlari.append(
+                        f'<div class="an-radar-group">'
+                        f'<div class="an-radar-group-head">'
+                        f'<div>'
+                        f'<strong style="color:var(--heading-col, #1A365D); font-size:15px;">🏫 {sube}</strong> '
+                        f'<span style="color:var(--text-muted, #64748B); font-size:12.5px; margin-left:6px;">{dan_etiket} · {toplam_ogrenci} Öğrenci</span>'
                         f'</div>'
-                        f'<div class="an-bar-bg"><div class="an-bar-fill" style="width:{yuzde}%; background:{bar_col};"></div></div>'
+                        f'<div><span class="{sube_ozet_cls}">{sube_tamam_say} / {len(sube_sinavlari)} Sınav Tamam</span></div>'
+                        f'</div>'
+                        f'{"".join(sube_satir_html)}'
                         f'</div>'
                     )
 
-                genel_yuzde = (okunan_ogr_all / toplam_ogr_all * 100) if toplam_ogr_all > 0 else 0.0
+                genel_yuzde = (islenen_ogr_all / toplam_ogr_all * 100) if toplam_ogr_all > 0 else 0.0
                 st.markdown(
                     _kpi_cards_html([
                         ("Genel İlerleme", f"%{genel_yuzde:.1f}", True),
-                        ("Okunan / Toplam Öğrenci", f"{okunan_ogr_all} / {toplam_ogr_all}", False),
-                        ("Tamamlanan Şube", f"{tamamlanan_sube} / {len(gorulen_subeler)}", False),
+                        ("Tamamlanan Sınav Kaydı", f"{tamamlanan_sinav_kaydi} / {toplam_sinav_kaydi}", False),
+                        ("İşlenen / Toplam Öğrenci", f"{islenen_ogr_all} / {toplam_ogr_all}", False),
                     ]),
                     unsafe_allow_html=True,
                 )
-                st.markdown("".join(radar_kartlari), unsafe_allow_html=True)
+                if grup_kartlari:
+                    st.markdown("".join(grup_kartlari), unsafe_allow_html=True)
+                else:
+                    st.success(f"🎉 {sec_modul_r} modülündeki tüm şube ve sınav girişleri eksiksiz tamamlanmış!")
 
     # ----------------------------------------------------
     # 2. OBS EXCEL ÇIKTISI (MODÜL -> ŞUBE -> SINAV)

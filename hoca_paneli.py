@@ -95,10 +95,25 @@ def _render_hoca_not_girisi():
     conn = get_db_connection()
     cur = conn.cursor()
 
-    cur.execute("SELECT DISTINCT modul, sube FROM hoca_atamalari WHERE kullanici_adi=%s ORDER BY modul, sube", (st.session_state['kullanici_adi'],))
-    tum_atamalar = cur.fetchall()
+    try:
+        cur.execute(
+            """
+            SELECT modul, sube, BOOL_OR(COALESCE(sinif_danismani, FALSE)) AS sinif_danismani
+            FROM hoca_atamalari
+            WHERE kullanici_adi=%s
+            GROUP BY modul, sube
+            ORDER BY modul, sube
+            """,
+            (st.session_state['kullanici_adi'],),
+        )
+        tum_atamalar = cur.fetchall()
+    except Exception:
+        conn.rollback()
+        cur.execute("SELECT DISTINCT modul, sube, FALSE FROM hoca_atamalari WHERE kullanici_adi=%s ORDER BY modul, sube", (st.session_state['kullanici_adi'],))
+        tum_atamalar = cur.fetchall()
+
     arsivli_moduller = get_arsivli_moduller(conn)
-    hoca_atamalari = [(m, s) for m, s in tum_atamalar if m not in arsivli_moduller]
+    hoca_atamalari = [(m, s, bool(d)) for m, s, d in tum_atamalar if m not in arsivli_moduller]
 
     if not hoca_atamalari:
         if tum_atamalar:
@@ -118,12 +133,18 @@ def _render_hoca_not_girisi():
     tum_sinav_kodlari = [row[0] for row in sinav_data if row[0].split("_")[0] not in arsivli_moduller]
     sinav_kilit_durumlari = {row[0]: row[1] for row in sinav_data}
 
-    sube_secenekleri = [f"{m} - {s}" for m, s in hoca_atamalari]
+    sube_map = {}
+    sube_secenekleri = []
+    for m, s, is_d in hoca_atamalari:
+        etiket = f"{m} - {s} · {'🎓 Sınıf Danışmanı' if is_d else '👁️ Salt Okunur'}"
+        sube_secenekleri.append(etiket)
+        sube_map[etiket] = (m, s, is_d)
+
     with st.container(border=True):
-        col_sel1, col_sel2 = st.columns([1, 2])
+        col_sel1, col_sel2 = st.columns([1.2, 1.8])
         with col_sel1:
             secilen_sube_etiket = st.selectbox("Sorumlu Olduğunuz Şube", sube_secenekleri)
-        ilgili_modul, secilen_sube = secilen_sube_etiket.split(" - ", 1)
+        ilgili_modul, secilen_sube, is_danisman = sube_map[secilen_sube_etiket]
 
         sube_sinavlari = filtrele_sube_sinavlari(tum_sinav_kodlari, ilgili_modul, secilen_sube)
         if not sube_sinavlari:
@@ -134,9 +155,16 @@ def _render_hoca_not_girisi():
         with col_sel2:
             secilen_islem_sinavi = st.selectbox("Şubeye Ait Sınav", sube_sinavlari)
     is_locked = sinav_kilit_durumlari.get(secilen_islem_sinavi, False)
+    is_readonly = is_locked or (not is_danisman)
 
     sinav_temiz_baslik = secilen_islem_sinavi.replace("_", " ")
-    durum_badge = '<span class="c-badge-locked">🔒 KİLİTLİ</span>' if is_locked else '<span class="c-badge-open">● Not Girişine Açık</span>'
+    if is_locked:
+        durum_badge = '<span class="c-badge-locked">🔒 KİLİTLİ</span>'
+    elif not is_danisman:
+        durum_badge = '<span class="c-badge-readonly">👁️ Salt Okunur</span>'
+    else:
+        durum_badge = '<span class="c-badge-open">● Not Girişine Açık</span>'
+
     st.markdown(f"""
     <div class="c-header-bar">
         <div>
@@ -146,6 +174,9 @@ def _render_hoca_not_girisi():
         <div>{durum_badge}</div>
     </div>
     """, unsafe_allow_html=True)
+
+    if not is_danisman:
+        st.info("👁️ **Salt Okunur Görünüm:** Bu şubede sınıf danışmanı olarak tanımlı olmadığınız için notları yalnızca görüntüleyebilirsiniz. Not girişi ve değişiklik yetkisi şube danışmanına aittir.")
 
     cur.execute("SELECT tolerans, kitapcik_turu FROM sinav_ayarlari WHERE sinav_kodu=%s", (secilen_islem_sinavi,))
     ayarlar_res = cur.fetchone()
@@ -311,20 +342,24 @@ def _render_hoca_not_girisi():
     total_ogr = len(df_giris)
     if total_ogr > 0:
         df_giris["Sınav Notu"] = pd.to_numeric(df_giris["Sınav Notu"], errors='coerce').fillna(0.0)
-        graded_ogr = int((df_giris['Sınav Notu'] > 0).sum())
-        tamamlanma_yuzdesi = min(int((graded_ogr / total_ogr) * 100), 100)
-        sube_ort_str = f"{df_giris[df_giris['Sınav Notu'] > 0]['Sınav Notu'].mean():.1f}" if graded_ogr > 0 else "0.0"
-        max_not_str = f"{df_giris['Sınav Notu'].max():.1f}" if graded_ogr > 0 else "0.0"
+        girdi_mask = df_giris["Sınava Girdi"].apply(lambda x: False if str(x).strip().lower() in ["false", "0", "0.0"] or x is False else True)
+        girmeyen_ogr = int((~girdi_mask).sum()) if kaydedilmis_veri else 0
+        graded_ogr = int((girdi_mask & (df_giris['Sınav Notu'] > 0)).sum())
+        islenen_ogr = graded_ogr + girmeyen_ogr
+        tamamlanma_yuzdesi = min(int(round((islenen_ogr / total_ogr) * 100)), 100)
+        sube_ort_str = f"{df_giris[girdi_mask & (df_giris['Sınav Notu'] > 0)]['Sınav Notu'].mean():.1f}" if graded_ogr > 0 else "0.0"
+        max_not_str = f"{df_giris[girdi_mask]['Sınav Notu'].max():.1f}" if graded_ogr > 0 else "0.0"
+        ilerleme_detay = f" ({graded_ogr} Not + {girmeyen_ogr} Girmedi)" if girmeyen_ogr > 0 else ""
 
         st.markdown(
             f'<div class="c-kpi-grid">'
             f'<div class="c-kpi-card accent"><div class="c-kpi-lbl">Şube Ortalaması</div><div class="c-kpi-val">{sube_ort_str}</div></div>'
             f'<div class="c-kpi-card"><div class="c-kpi-lbl">En Yüksek Not</div><div class="c-kpi-val">{max_not_str}</div></div>'
-            f'<div class="c-kpi-card"><div class="c-kpi-lbl">Notlandırılan / Kayıtlı</div><div class="c-kpi-val">{graded_ogr} / {total_ogr}</div></div>'
+            f'<div class="c-kpi-card"><div class="c-kpi-lbl">İşlenen / Kayıtlı</div><div class="c-kpi-val">{islenen_ogr} / {total_ogr}</div></div>'
             f'</div>',
             unsafe_allow_html=True,
         )
-        st.progress(tamamlanma_yuzdesi, text=f"Sınıf Notlandırma İlerlemesi: %{tamamlanma_yuzdesi}")
+        st.progress(tamamlanma_yuzdesi, text=f"Sınıf Notlandırma İlerlemesi: %{tamamlanma_yuzdesi}{ilerleme_detay}")
 
         # OBS Excel İndirme Kilidi Kontrolü
         if not kaydedilmis_veri:
@@ -425,8 +460,8 @@ def _render_hoca_not_girisi():
                     "Sınava Girdi": st.column_config.CheckboxColumn("Sınava Girdi"),
                     "Kitapçık": st.column_config.SelectboxColumn("Kitapçık", options=["A", "B", "C", "D"])
                 }
-                y_df = st.data_editor(df_giris, column_order=["Ogrenci_No", "Ad_Soyad", "Sınava Girdi", "Kitapçık"], column_config=col_conf_yok, use_container_width=True, disabled=is_locked)
-                if st.form_submit_button("💾 1. Aşamayı Kaydet (Yoklama ve Kitapçıklar)", type="primary", disabled=is_locked):
+                y_df = st.data_editor(df_giris, column_order=["Ogrenci_No", "Ad_Soyad", "Sınava Girdi", "Kitapçık"], column_config=col_conf_yok, use_container_width=True, disabled=is_readonly)
+                if st.form_submit_button("💾 1. Aşamayı Kaydet (Yoklama ve Kitapçıklar)", type="primary", disabled=is_readonly) and not is_readonly:
                     df_to_save = df_giris.drop(columns=ort_col_names, errors="ignore").copy()
                     df_to_save["Sınava Girdi"] = y_df["Sınava Girdi"]
                     df_to_save["Kitapçık"] = y_df["Kitapçık"]
@@ -468,10 +503,10 @@ def _render_hoca_not_girisi():
                         col_conf_not[c] = st.column_config.TextColumn(c)
 
                 with st.form("hoca_veri_giris_formu"):
-                    girilen_notlar_df = st.data_editor(df_view, num_rows="dynamic", use_container_width=True, column_config=col_conf_not, disabled=is_locked)
-                    kaydet_btn = st.form_submit_button("💾 Notları Buluta Kaydet", type="primary", disabled=is_locked)
+                    girilen_notlar_df = st.data_editor(df_view, num_rows="fixed" if is_readonly else "dynamic", use_container_width=True, column_config=col_conf_not, disabled=is_readonly)
+                    kaydet_btn = st.form_submit_button("💾 Notları Buluta Kaydet", type="primary", disabled=is_readonly)
 
-                if kaydet_btn and not is_locked:
+                if kaydet_btn and not is_readonly:
                     if "B Kitapçığı" in gorunum:
                         girilen_notlar_df = girilen_notlar_df.rename(columns=reverse_b_map)
                     _hesapla_ve_kaydet(girilen_notlar_df)
@@ -497,10 +532,10 @@ def _render_hoca_not_girisi():
         st.info("Bu sınav **Tek Kitapçık** olarak yapılandırılmıştır. Tüm notları doğrudan aşağıdaki tabloya girebilirsiniz.")
 
         with st.form("hoca_veri_giris_formu_tek"):
-            girilen_notlar_df = st.data_editor(df_view, num_rows="dynamic", use_container_width=True, column_config=col_conf_not, disabled=is_locked)
-            kaydet_btn = st.form_submit_button("💾 Notları Buluta Kaydet", type="primary", disabled=is_locked)
+            girilen_notlar_df = st.data_editor(df_view, num_rows="fixed" if is_readonly else "dynamic", use_container_width=True, column_config=col_conf_not, disabled=is_readonly)
+            kaydet_btn = st.form_submit_button("💾 Notları Buluta Kaydet", type="primary", disabled=is_readonly)
 
-        if kaydet_btn and not is_locked:
+        if kaydet_btn and not is_readonly:
             _hesapla_ve_kaydet(girilen_notlar_df)
 
     # ----------------------------------------------------

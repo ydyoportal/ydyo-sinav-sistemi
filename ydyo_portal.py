@@ -243,6 +243,7 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
     .c-badge-open {{ background-color: rgba(22, 163, 74, 0.22); color: #86EFAC !important; border: 1px solid #22C55E; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
     .c-badge-locked {{ background-color: rgba(220, 38, 38, 0.28); color: #FCA5A5 !important; border: 1px solid #EF4444; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
     .c-badge-role {{ background-color: rgba(232, 76, 15, 0.25); color: #FDBA74 !important; border: 1px solid #E84C0F; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
+    .c-badge-readonly {{ background-color: rgba(59, 130, 246, 0.22); color: #BFDBFE !important; border: 1px solid #60A5FA; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
 
     /* Kurumsal KPI Kartları */
     .c-kpi-grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }}
@@ -270,6 +271,18 @@ if "dark_mode" not in st.session_state:
 
 kurumsal_tema_uygula(st.session_state.get("dark_mode", False))
 check_and_update_schema()
+
+if not st.session_state.get("_danisman_schema_ok"):
+    try:
+        _c_mig = get_db_connection()
+        _cur_mig = _c_mig.cursor()
+        _cur_mig.execute("ALTER TABLE hoca_atamalari ADD COLUMN IF NOT EXISTS sinif_danismani BOOLEAN DEFAULT FALSE;")
+        _c_mig.commit()
+        _cur_mig.close()
+        _c_mig.close()
+        st.session_state["_danisman_schema_ok"] = True
+    except Exception:
+        pass
 
 if 'giris_basarili' not in st.session_state:
     st.session_state.update({'giris_basarili': False, 'kullanici_adi': "", 'rol': "", 'isim': ""})
@@ -684,6 +697,11 @@ else:
                 conn.close()
 
             with tab_atamalar:
+                if st.session_state.get("atama_islem_mesaj"):
+                    _a_msg = st.session_state.pop("atama_islem_mesaj")
+                    st.success(_a_msg)
+                    st.toast(_a_msg, icon="✅")
+
                 conn = get_db_connection()
                 arsivli_moduller = get_arsivli_moduller(conn)
                 st.markdown("### 🏫 Toplu Sınıf - Hoca Atama Merkezi")
@@ -702,16 +720,19 @@ else:
                 cur_a = conn.cursor()
                 cur_a.execute("SELECT DISTINCT sube FROM ogrenciler WHERE modul=%s AND sube IS NOT NULL AND TRIM(sube) != ''", (atama_modulu,))
                 kutuk_subeleri = [r[0].upper().strip() for r in cur_a.fetchall()]
-                cur_a.execute("SELECT sube, kullanici_adi FROM hoca_atamalari WHERE modul=%s", (atama_modulu,))
+                cur_a.execute("SELECT sube, kullanici_adi, COALESCE(sinif_danismani, FALSE) FROM hoca_atamalari WHERE modul=%s", (atama_modulu,))
                 mevcut_mod_atamalari = cur_a.fetchall()
                 cur_a.close()
 
                 mevcut_sube_hoca = {}
-                for sb, ka in mevcut_mod_atamalari:
+                mevcut_danisman_set = set()
+                for sb, ka, is_dan in mevcut_mod_atamalari:
                     sb_clean = str(sb).upper().strip()
                     mevcut_sube_hoca.setdefault(sb_clean, [])
                     if ka in hoca_dict and ka not in mevcut_sube_hoca[sb_clean]:
                         mevcut_sube_hoca[sb_clean].append(ka)
+                    if is_dan:
+                        mevcut_danisman_set.add((sb_clean, ka))
 
                 ekstra_subeler = [s.upper().strip() for s in ekstra_subeler_raw.split(",") if s.strip()] if ekstra_subeler_raw else []
                 tum_subeler = sorted(set(kutuk_subeleri + list(mevcut_sube_hoca.keys()) + ekstra_subeler))
@@ -725,7 +746,7 @@ else:
                         secilen_atamalar = {}
                         for sb in tum_subeler:
                             c_s1, c_s2 = st.columns([1, 4])
-                            c_s1.markdown(f"<div style='padding-top:8px; font-weight:700; color:#1A365D;'>🔹 {sb}</div>", unsafe_allow_html=True)
+                            c_s1.markdown(f"<div style='padding-top:8px; font-weight:700; color:var(--heading-col, #1A365D);'>🔹 {sb}</div>", unsafe_allow_html=True)
                             secilen_atamalar[sb] = c_s2.multiselect(
                                 f"{sb} Hocaları",
                                 options=hoca_listesi,
@@ -742,16 +763,100 @@ else:
                             yeni_kayitlar = []
                             for sb, hocalar in secilen_atamalar.items():
                                 for h_id in dict.fromkeys(hocalar):
-                                    yeni_kayitlar.append((atama_modulu, sb, h_id))
+                                    yeni_kayitlar.append((atama_modulu, sb, h_id, (sb, h_id) in mevcut_danisman_set))
                             if yeni_kayitlar:
                                 cur_save.executemany(
-                                    "INSERT INTO hoca_atamalari (modul, sube, kullanici_adi) VALUES (%s, %s, %s)",
+                                    "INSERT INTO hoca_atamalari (modul, sube, kullanici_adi, sinif_danismani) VALUES (%s, %s, %s, %s)",
                                     yeni_kayitlar,
                                 )
                             conn.commit()
                             cur_save.close()
-                            st.success(f"{atama_modulu} modülü için {len(tum_subeler)} şubede toplam {len(yeni_kayitlar)} hoca ataması tek seferde kaydedildi!")
+                            st.session_state["atama_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({atama_modulu} modülü: {len(tum_subeler)} şubede {len(yeni_kayitlar)} hoca ataması)"
                             st.rerun()
+
+                # ----------------------------------------------------
+                # SINIF DANIŞMANI ATAMA (NOT GİRİŞ YETKİSİ)
+                # ----------------------------------------------------
+                st.divider()
+                st.markdown("### 🎓 Sınıf Danışmanı Atama (Not Giriş Yetkisi)")
+                st.caption("Modül ve şube seçerek o şubeye atanmış hocalar arasından sınıf danışmanını işaretleyin. Yalnızca sınıf danışmanı not girişi yapabilir; diğer şube hocaları notları salt okunur olarak görüntüler.")
+
+                with st.container(border=True):
+                    cd1, cd2 = st.columns([1, 1.5])
+                    with cd1:
+                        dan_modul = st.selectbox(
+                            "1. Modül",
+                            ["M1", "M2", "M3", "M4", "YazOkulu", "PF"],
+                            index=1,
+                            key="danisman_modul_sec",
+                        )
+
+                    cur_d = conn.cursor()
+                    cur_d.execute(
+                        """
+                        SELECT h.sube, h.kullanici_adi, COALESCE(k.isim, h.kullanici_adi) AS isim,
+                               BOOL_OR(COALESCE(h.sinif_danismani, FALSE)) AS sinif_danismani
+                        FROM hoca_atamalari h
+                        LEFT JOIN kullanicilar k ON h.kullanici_adi = k.kullanici_adi
+                        WHERE h.modul=%s
+                        GROUP BY h.sube, h.kullanici_adi, k.isim
+                        ORDER BY h.sube, isim
+                        """,
+                        (dan_modul,),
+                    )
+                    dan_rows = cur_d.fetchall()
+                    cur_d.close()
+
+                    dan_sube_map = {}
+                    for sb, ka, ism, is_d in dan_rows:
+                        sb_c = str(sb).upper().strip()
+                        dan_sube_map.setdefault(sb_c, []).append((ka, ism, bool(is_d)))
+
+                    dan_subeler = sorted(dan_sube_map.keys())
+                    if not dan_subeler:
+                        st.info(f"**{dan_modul}** modülünde henüz hoca atanmış şube bulunmuyor. Önce yukarıdan şubelere hoca atayın.")
+                    else:
+                        with cd2:
+                            dan_sube = st.selectbox("2. Şube", dan_subeler, key="danisman_sube_sec")
+
+                        sube_hocalari = dan_sube_map.get(dan_sube, [])
+                        with st.form(f"danisman_form_{dan_modul}_{dan_sube}"):
+                            st.markdown(f"**{dan_modul} — {dan_sube} Şubesine Atanmış Hocalar:**")
+                            danisman_secimleri = {}
+                            for ka, ism, is_d in sube_hocalari:
+                                danisman_secimleri[ka] = st.checkbox(
+                                    f"🎓 {ism} ({ka}) — Sınıf Danışmanı (Not Giriş Yetkili)",
+                                    value=is_d,
+                                    key=f"chk_dan_{dan_modul}_{dan_sube}_{ka}",
+                                )
+
+                            if st.form_submit_button("💾 Sınıf Danışmanını Kaydet", type="primary"):
+                                cur_ds = conn.cursor()
+                                for ka, secili_mi in danisman_secimleri.items():
+                                    cur_ds.execute(
+                                        "UPDATE hoca_atamalari SET sinif_danismani=%s WHERE modul=%s AND UPPER(TRIM(sube))=%s AND kullanici_adi=%s",
+                                        (bool(secili_mi), dan_modul, dan_sube, ka),
+                                    )
+                                conn.commit()
+                                cur_ds.close()
+                                secilen_isimler = [ism for ka, ism, _ in sube_hocalari if danisman_secimleri.get(ka)]
+                                ozet_txt = ", ".join(secilen_isimler) if secilen_isimler else "Danışman kaldırıldı"
+                                st.session_state["atama_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({dan_modul} - {dan_sube} Sınıf Danışmanı: {ozet_txt})"
+                                st.rerun()
+
+                        with st.expander(f"📋 {dan_modul} Modülü Sınıf Danışmanı Özeti ({len(dan_subeler)} Şube)", expanded=False):
+                            ozet_satirlar = []
+                            for sb in dan_subeler:
+                                h_list = dan_sube_map[sb]
+                                tum_h_str = ", ".join(ism for _, ism, _ in h_list)
+                                dan_list = [ism for _, ism, is_d in h_list if is_d]
+                                dan_str = ", ".join(dan_list) if dan_list else "⚠️ Atanmadı"
+                                ozet_satirlar.append({
+                                    "Şube": sb,
+                                    "Sınıf Danışmanı (Not Giriş Yetkili)": dan_str,
+                                    "Şubedeki Tüm Hocalar": tum_h_str,
+                                })
+                            st.dataframe(pd.DataFrame(ozet_satirlar), use_container_width=True, hide_index=True)
 
                 st.divider()
                 st.markdown("**Öğrenci Kütüğü Yükleme Terminali**")
