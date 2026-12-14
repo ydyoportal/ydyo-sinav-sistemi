@@ -9,86 +9,198 @@ from db_utils import (
     get_db_backup_excel,
     get_arsivli_moduller,
     set_modul_arsiv,
+    filtrele_sube_sinavlari,
 )
 from admin_analitik import render_analitik_raporlar
-from hoca_paneli import render_hoca_paneli
+from hoca_paneli import render_hoca_paneli, render_cift_okuma_girisi
 
 st.set_page_config(page_title="KTO Karatay YDY Portalı", page_icon="🎓", layout="wide")
 
-def kurumsal_tema_uygula():
-    st.markdown("""
+def kurumsal_tema_uygula(dark_mode: bool = False):
+    if dark_mode:
+        vars_css = """
+        :root {
+            --app-bg: #0F172A;
+            --card-bg: #1E293B;
+            --text-main: #F1F5F9;
+            --text-muted: #94A3B8;
+            --heading-col: #F8FAFC;
+            --border-col: #334155;
+            --input-bg: #0F172A;
+            --pill-bg: #1E293B;
+            --pill-hover: #334155;
+            --tab-text: #CBD5E1;
+            --kpi-bg: #1E293B;
+        }
+        """
+    else:
+        vars_css = """
+        :root {
+            --app-bg: #F4F6F9;
+            --card-bg: #FFFFFF;
+            --text-main: #1E293B;
+            --text-muted: #64748B;
+            --heading-col: #1A365D;
+            --border-col: #CBD5E1;
+            --input-bg: #FFFFFF;
+            --pill-bg: #F8FAFC;
+            --pill-hover: #EFF6FF;
+            --tab-text: #334155;
+            --kpi-bg: #FFFFFF;
+        }
+        """
+
+    st.markdown(f"""
     <style>
     @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Jost:wght@400;500;600&display=swap');
+    {vars_css}
 
-    html, body, [class*="css"] { font-family: 'DM Sans', sans-serif !important; }
-    h1, h2, h3, h4, h5, h6 { font-family: 'Jost', sans-serif !important; color: #1A365D !important; }
-    .stApp { background-color: #F4F6F9; }
-    [data-testid="stSidebar"] { background-color: #1A365D; }
-    [data-testid="stSidebar"] * { color: #FFFFFF !important; }
+    html, body, [class*="css"] {{ font-family: 'DM Sans', sans-serif !important; }}
+    .stApp, [data-testid="stAppViewContainer"] {{
+        background-color: var(--app-bg) !important;
+        color: var(--text-main) !important;
+    }}
+    [data-testid="stHeader"] {{
+        background-color: transparent !important;
+    }}
+    h1, h2, h3, h4, h5, h6 {{
+        font-family: 'Jost', sans-serif !important;
+        color: var(--heading-col) !important;
+    }}
 
-    /* Sol Menü Buton & Input Düzeltmesi */
-    [data-testid="stSidebar"] button {
+    /* Ana alandaki tüm metin, etiket, caption ve widget yazılarının görünürlük garantisi */
+    .main p, .main li, .main label, .main span,
+    [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
+    [data-testid="stMarkdownContainer"] p,
+    [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {{
+        color: var(--text-main) !important;
+    }}
+    [data-testid="stCaptionContainer"] p {{
+        color: var(--text-muted) !important;
+    }}
+
+    /* Sekmeler (Tabs) - Dark mode hover-only sorununu tamamen çözer */
+    button[data-baseweb="tab"] {{
+        color: var(--tab-text) !important;
+        background-color: transparent !important;
+        font-weight: 600 !important;
+    }}
+    button[data-baseweb="tab"] p, button[data-baseweb="tab"] span {{
+        color: var(--tab-text) !important;
+    }}
+    button[data-baseweb="tab"][aria-selected="true"] {{
+        color: #E84C0F !important;
+        border-bottom-color: #E84C0F !important;
+    }}
+    button[data-baseweb="tab"][aria-selected="true"] p,
+    button[data-baseweb="tab"][aria-selected="true"] span {{
+        color: #E84C0F !important;
+        font-weight: 700 !important;
+    }}
+
+    /* Expander & Bordered Containers */
+    [data-testid="stExpander"] {{
+        background-color: var(--card-bg) !important;
+        border: 1px solid var(--border-col) !important;
+        border-radius: 10px !important;
+    }}
+    [data-testid="stExpander"] summary, [data-testid="stExpander"] summary p {{
+        color: var(--heading-col) !important;
+        font-weight: 600 !important;
+    }}
+    [data-testid="stVerticalBlockBorderWrapper"] {{
+        background-color: var(--card-bg) !important;
+        border-color: var(--border-col) !important;
+    }}
+
+    /* Input, Selectbox, Multiselect yüksek kontrast */
+    .main input, .main textarea {{
+        background-color: var(--input-bg) !important;
+        color: var(--text-main) !important;
+        border-color: var(--border-col) !important;
+    }}
+    .main [data-baseweb="select"] > div {{
+        background-color: var(--input-bg) !important;
+        color: var(--text-main) !important;
+        border-color: var(--border-col) !important;
+    }}
+    .main [data-baseweb="select"] span, .main [data-baseweb="select"] div {{
+        color: var(--text-main) !important;
+    }}
+
+    /* Sol Menü (Her iki temada da kurumsal koyu lacivert) */
+    [data-testid="stSidebar"] {{ background-color: #1A365D !important; }}
+    [data-testid="stSidebar"] * {{ color: #FFFFFF !important; }}
+    [data-testid="stSidebar"] button {{
         background-color: rgba(255, 255, 255, 0.12) !important;
         border: 1px solid rgba(255, 255, 255, 0.28) !important;
         color: #FFFFFF !important;
         border-radius: 8px !important;
         font-weight: 600 !important;
         transition: all 0.2s ease;
-    }
-    [data-testid="stSidebar"] button:hover {
+    }}
+    [data-testid="stSidebar"] button:hover {{
         background-color: #E84C0F !important;
         border-color: #E84C0F !important;
         color: #FFFFFF !important;
-    }
-    [data-testid="stSidebar"] input {
+    }}
+    [data-testid="stSidebar"] input {{
         color: #1E293B !important;
-    }
+        background-color: #FFFFFF !important;
+    }}
 
     /* Birincil ve İkincil Butonlar */
-    button[kind="primary"] {
+    button[kind="primary"] {{
         background-color: #E84C0F !important;
         border-color: #E84C0F !important;
-        color: white !important;
+        color: #FFFFFF !important;
         font-weight: 600 !important;
         border-radius: 8px !important;
         transition: all 0.2s ease;
-    }
-    button[kind="primary"]:hover {
+    }}
+    button[kind="primary"] p, button[kind="primary"] span {{
+        color: #FFFFFF !important;
+    }}
+    button[kind="primary"]:hover {{
         background-color: #CC400A !important;
         border-color: #CC400A !important;
         transform: translateY(-1px);
-    }
-    button[kind="secondary"] {
-        border-color: #1A365D !important;
-        color: #1A365D !important;
+    }}
+    button[kind="secondary"] {{
+        background-color: var(--card-bg) !important;
+        border-color: var(--border-col) !important;
+        color: var(--heading-col) !important;
         border-radius: 8px !important;
-    }
-    button[kind="secondary"]:hover {
+    }}
+    button[kind="secondary"] p, button[kind="secondary"] span {{
+        color: var(--heading-col) !important;
+    }}
+    button[kind="secondary"]:hover {{
         border-color: #E84C0F !important;
         color: #E84C0F !important;
-    }
+    }}
 
-    [data-testid="stMetricValue"] { color: #E84C0F !important; font-family: 'Jost', sans-serif !important; font-weight: 600; }
-    [data-testid="stDataFrame"] {
+    [data-testid="stMetricValue"] {{ color: #E84C0F !important; font-family: 'Jost', sans-serif !important; font-weight: 600; }}
+    [data-testid="stDataFrame"] {{
         border-radius: 8px;
         box-shadow: 0 2px 8px rgba(26, 54, 93, 0.06);
-    }
+    }}
 
-    /* Seçenek B: Modern Kart Giriş Ekranı */
-    .login-card-header {
+    /* Modern Kart Giriş Ekranı */
+    .login-card-header {{
         background: linear-gradient(135deg, #1A365D 0%, #24477A 100%);
         padding: 28px 24px 22px 24px;
         border-radius: 14px 14px 0 0;
         text-align: center;
         border-bottom: 4px solid #E84C0F;
         margin-bottom: -1px;
-    }
-    .login-card-header img { max-height: 54px; margin-bottom: 12px; }
-    .login-card-title { font-family: 'DM Sans', sans-serif; font-size: 20px; font-weight: 700; color: #FFFFFF; margin: 0; letter-spacing: 0.4px; }
-    .login-card-sub { font-family: 'Jost', sans-serif; font-size: 13px; color: #CBD5E1; margin-top: 4px; }
+    }}
+    .login-card-header img {{ max-height: 54px; margin-bottom: 12px; }}
+    .login-card-title {{ font-family: 'DM Sans', sans-serif; font-size: 20px; font-weight: 700; color: #FFFFFF !important; margin: 0; letter-spacing: 0.4px; }}
+    .login-card-sub {{ font-family: 'Jost', sans-serif; font-size: 13px; color: #CBD5E1 !important; margin-top: 4px; }}
 
-    /* Kompakt Profesyonel Üst Bant (Admin Opsiyon A & Hoca Paneli C) */
-    .c-header-bar {
+    /* Kompakt Profesyonel Üst Bant */
+    .c-header-bar {{
         background: linear-gradient(135deg, #1A365D 0%, #234575 100%);
         padding: 16px 22px;
         border-radius: 10px;
@@ -98,35 +210,38 @@ def kurumsal_tema_uygula():
         align-items: center;
         margin-bottom: 16px;
         box-shadow: 0 4px 12px rgba(26, 54, 93, 0.12);
-    }
-    .c-header-title { font-family: 'DM Sans', sans-serif; font-size: 18px; font-weight: 700; color: #FFFFFF; margin: 0; }
-    .c-header-sub { font-family: 'Jost', sans-serif; font-size: 12.5px; color: #CBD5E1; margin-top: 2px; }
-    .c-badge-open { background-color: rgba(22, 163, 74, 0.2); color: #86EFAC; border: 1px solid #22C55E; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-    .c-badge-locked { background-color: rgba(220, 38, 38, 0.25); color: #FCA5A5; border: 1px solid #EF4444; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-    .c-badge-role { background-color: rgba(232, 76, 15, 0.22); color: #FDBA74; border: 1px solid #E84C0F; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }
+    }}
+    .c-header-title {{ font-family: 'DM Sans', sans-serif; font-size: 18px; font-weight: 700; color: #FFFFFF !important; margin: 0; }}
+    .c-header-sub {{ font-family: 'Jost', sans-serif; font-size: 12.5px; color: #CBD5E1 !important; margin-top: 2px; }}
+    .c-badge-open {{ background-color: rgba(22, 163, 74, 0.22); color: #86EFAC !important; border: 1px solid #22C55E; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
+    .c-badge-locked {{ background-color: rgba(220, 38, 38, 0.28); color: #FCA5A5 !important; border: 1px solid #EF4444; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
+    .c-badge-role {{ background-color: rgba(232, 76, 15, 0.25); color: #FDBA74 !important; border: 1px solid #E84C0F; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
 
     /* Kurumsal KPI Kartları */
-    .c-kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
-    .c-kpi-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-top: 3px solid #1A365D; border-radius: 8px; padding: 12px 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.04); }
-    .c-kpi-card.accent { border-top-color: #E84C0F; }
-    .c-kpi-lbl { font-size: 11px; font-weight: 700; color: #64748B; text-transform: uppercase; letter-spacing: 0.5px; }
-    .c-kpi-val { font-family: 'Jost', sans-serif; font-size: 22px; font-weight: 600; color: #1A365D; margin-top: 2px; }
-    .c-kpi-card.accent .c-kpi-val { color: #E84C0F; }
+    .c-kpi-grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }}
+    .c-kpi-card {{ background: var(--kpi-bg); border: 1px solid var(--border-col); border-top: 3px solid #1A365D; border-radius: 8px; padding: 12px 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.06); }}
+    .c-kpi-card.accent {{ border-top-color: #E84C0F; }}
+    .c-kpi-lbl {{ font-size: 11px; font-weight: 700; color: var(--text-muted) !important; text-transform: uppercase; letter-spacing: 0.5px; }}
+    .c-kpi-val {{ font-family: 'Jost', sans-serif; font-size: 22px; font-weight: 600; color: var(--heading-col) !important; margin-top: 2px; }}
+    .c-kpi-card.accent .c-kpi-val {{ color: #E84C0F !important; }}
 
     /* Analitik Bölüm Başlıkları */
-    .analytics-section-title { font-family: 'Jost', sans-serif; font-size: 19px; font-weight: 600; color: #1A365D; margin-bottom: 10px; }
-    .analytics-sub-title { font-family: 'DM Sans', sans-serif; font-size: 14px; font-weight: 700; color: #1A365D; margin: 14px 0 8px 0; border-left: 3px solid #E84C0F; padding-left: 8px; }
+    .analytics-section-title {{ font-family: 'Jost', sans-serif; font-size: 19px; font-weight: 600; color: var(--heading-col) !important; margin-bottom: 10px; }}
+    .analytics-sub-title {{ font-family: 'DM Sans', sans-serif; font-size: 14px; font-weight: 700; color: var(--heading-col) !important; margin: 14px 0 8px 0; border-left: 3px solid #E84C0F; padding-left: 8px; }}
 
     /* Modül Arşiv Rozetleri */
-    .mod-pill-active { display: inline-block; background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; padding: 3px 10px; border-radius: 14px; font-size: 12px; font-weight: 700; }
-    .mod-pill-archived { display: inline-block; background: #F1F5F9; color: #475569; border: 1px solid #CBD5E1; padding: 3px 10px; border-radius: 14px; font-size: 12px; font-weight: 700; }
+    .mod-pill-active {{ display: inline-block; background: #DCFCE7; color: #166534 !important; border: 1px solid #86EFAC; padding: 3px 10px; border-radius: 14px; font-size: 12px; font-weight: 700; }}
+    .mod-pill-archived {{ display: inline-block; background: #E2E8F0; color: #334155 !important; border: 1px solid #94A3B8; padding: 3px 10px; border-radius: 14px; font-size: 12px; font-weight: 700; }}
 
-    .sidebar-profile { background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
-    .sidebar-role-badge { display: inline-block; background: #E84C0F; color: #FFFFFF; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 12px; margin-top: 5px; }
+    .sidebar-profile {{ background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }}
+    .sidebar-role-badge {{ display: inline-block; background: #E84C0F; color: #FFFFFF !important; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 12px; margin-top: 5px; }}
     </style>
     """, unsafe_allow_html=True)
 
-kurumsal_tema_uygula()
+if "dark_mode" not in st.session_state:
+    st.session_state["dark_mode"] = False
+
+kurumsal_tema_uygula(st.session_state.get("dark_mode", False))
 check_and_update_schema()
 
 if 'giris_basarili' not in st.session_state:
@@ -185,6 +300,7 @@ else:
         """,
         unsafe_allow_html=True
     )
+    st.sidebar.toggle("🌙 Koyu Tema (Dark Mode)", key="dark_mode")
     if st.sidebar.button("🚪 Güvenli Çıkış", use_container_width=True):
         cikis_yap()
 
@@ -217,11 +333,11 @@ else:
         """, unsafe_allow_html=True)
 
         if st.session_state['rol'] == "Admin":
-            tabs = st.tabs(["📝 Sınav Tanımla", "🔒 Sınav & Veri Yönetimi", "📋 Öğrenci & Atamalar", "👥 Kullanıcılar", "📊 Analitik Raporlar"])
-            tab_sinav, tab_yonetim, tab_atamalar, tab_kullanici, tab_rapor = tabs[0], tabs[1], tabs[2], tabs[3], tabs[4]
+            tabs = st.tabs(["📝 Sınav Tanımla", "🎙️ Speaking & Writing Girişi", "🔒 Sınav & Veri Yönetimi", "📋 Öğrenci & Atamalar", "👥 Kullanıcılar", "📊 Analitik Raporlar"])
+            tab_sinav, tab_cift_okuma, tab_yonetim, tab_atamalar, tab_kullanici, tab_rapor = tabs[0], tabs[1], tabs[2], tabs[3], tabs[4], tabs[5]
         else:
-            tabs = st.tabs(["📝 Sınav Tanımla", "🔒 Sınav & Veri Yönetimi", "📊 Analitik Raporlar"])
-            tab_sinav, tab_yonetim, tab_rapor = tabs[0], tabs[1], tabs[2]
+            tabs = st.tabs(["📝 Sınav Tanımla", "🎙️ Speaking & Writing Girişi", "🔒 Sınav & Veri Yönetimi", "📊 Analitik Raporlar"])
+            tab_sinav, tab_cift_okuma, tab_yonetim, tab_rapor = tabs[0], tabs[1], tabs[2], tabs[3]
 
         ANA_BOLUMLER = ["Listening I", "Listening II", "Reading I", "Reading II", "Grammar", "Functional Language", "Use of English", "Vocabulary", "Speaking", "Speaking 1st", "Speaking 2nd", "Speaking 3rd", "Writing", "Writing (1. Okuma)", "Writing (2. Okuma)", "Writing (3. Okuma)"]
 
@@ -289,6 +405,9 @@ else:
                     st.success(f"{sinav_kodu} ({kitapcik_turu}) başarıyla oluşturuldu!")
                 cur.close(); conn.close()
 
+        with tab_cift_okuma:
+            render_cift_okuma_girisi()
+
         with tab_yonetim:
             conn = get_db_connection()
             df_sinav_durum = pd.read_sql_query("SELECT sinav_kodu, kilitli FROM sinavlar ORDER BY sinav_kodu", conn)
@@ -336,82 +455,112 @@ else:
             st.divider()
 
             if not df_sinav_durum.empty:
+                def _yonetim_kademeli_sinav(key_pref, sinav_etiket):
+                    tum_sk = df_sinav_durum['sinav_kodu'].tolist()
+                    sk_moduller = sorted(set(s.split("_")[0] for s in tum_sk))
+                    cy1, cy2, cy3 = st.columns([1, 1.2, 2])
+                    with cy1:
+                        s_mod = st.selectbox("1. Modül", sk_moduller, index=len(sk_moduller) - 1, key=f"{key_pref}_mod")
+                    cur_y = conn.cursor()
+                    cur_y.execute(
+                        """
+                        SELECT DISTINCT sube FROM ogrenciler WHERE modul=%s AND sube IS NOT NULL AND TRIM(sube) != ''
+                        UNION
+                        SELECT DISTINCT sube FROM hoca_atamalari WHERE modul=%s AND sube IS NOT NULL AND TRIM(sube) != ''
+                        ORDER BY sube
+                        """,
+                        (s_mod, s_mod),
+                    )
+                    y_subeler = [r[0] for r in cur_y.fetchall()]
+                    cur_y.close()
+                    with cy2:
+                        s_sube = st.selectbox("2. Şube", ["Tüm Şubeler"] + y_subeler, key=f"{key_pref}_sube")
+                    mod_sk = [s for s in tum_sk if s.split("_")[0] == s_mod]
+                    uygun_sk = mod_sk if s_sube == "Tüm Şubeler" else filtrele_sube_sinavlari(mod_sk, s_mod, s_sube)
+                    with cy3:
+                        if uygun_sk:
+                            return st.selectbox(sinav_etiket, uygun_sk, key=f"{key_pref}_sinav")
+                        st.warning(f"{s_mod} / {s_sube} için sınav bulunamadı.")
+                        return None
+
                 st.markdown("### 🔒 Sınav Kilitleme (Finalization)")
-                col_kilit1, col_kilit2 = st.columns(2)
-                with col_kilit1:
-                    islem_yapilacak_sinav = st.selectbox("Kilidi Değiştirilecek Sınav", df_sinav_durum['sinav_kodu'].tolist())
-                    mevcut_durum = df_sinav_durum[df_sinav_durum['sinav_kodu'] == islem_yapilacak_sinav]['kilitli'].iloc[0]
-                    st.markdown(f"**Mevcut Durum:** {'🔒 KİLİTLİ (Not girilemez)' if mevcut_durum else '🟢 AÇIK (Not girilebilir)'}")
-                with col_kilit2:
-                    st.write(""); st.write("")
-                    if mevcut_durum and st.button("🔓 Sınav Kilidini Aç"):
-                        conn.cursor().execute("UPDATE sinavlar SET kilitli=FALSE WHERE sinav_kodu=%s", (islem_yapilacak_sinav,))
-                        conn.commit(); st.rerun()
-                    elif not mevcut_durum and st.button("🔒 Sınavı Kilitle", type="primary"):
-                        conn.cursor().execute("UPDATE sinavlar SET kilitli=TRUE WHERE sinav_kodu=%s", (islem_yapilacak_sinav,))
-                        conn.commit(); st.rerun()
+                islem_yapilacak_sinav = _yonetim_kademeli_sinav("kilit", "3. Kilidi Değiştirilecek Sınav")
+                if islem_yapilacak_sinav:
+                    col_kilit1, col_kilit2 = st.columns(2)
+                    with col_kilit1:
+                        mevcut_durum = df_sinav_durum[df_sinav_durum['sinav_kodu'] == islem_yapilacak_sinav]['kilitli'].iloc[0]
+                        st.markdown(f"**Mevcut Durum:** {'🔒 KİLİTLİ (Not girilemez)' if mevcut_durum else '🟢 AÇIK (Not girilebilir)'}")
+                    with col_kilit2:
+                        if mevcut_durum and st.button("🔓 Sınav Kilidini Aç"):
+                            conn.cursor().execute("UPDATE sinavlar SET kilitli=FALSE WHERE sinav_kodu=%s", (islem_yapilacak_sinav,))
+                            conn.commit(); st.rerun()
+                        elif not mevcut_durum and st.button("🔒 Sınavı Kilitle", type="primary"):
+                            conn.cursor().execute("UPDATE sinavlar SET kilitli=TRUE WHERE sinav_kodu=%s", (islem_yapilacak_sinav,))
+                            conn.commit(); st.rerun()
                 st.divider()
 
                 st.markdown("### ✏️ Sınav Düzenle (Ayarlar ve ToS)")
-                duzenlenecek_sinav = st.selectbox("Düzenlenecek Sınavı Seçin", df_sinav_durum['sinav_kodu'].tolist(), key="edit_exam_select")
+                duzenlenecek_sinav = _yonetim_kademeli_sinav("edit_exam", "3. Düzenlenecek Sınav")
                 cur = conn.cursor()
-                cur.execute("SELECT tolerans, kitapcik_turu FROM sinav_ayarlari WHERE sinav_kodu=%s", (duzenlenecek_sinav,))
-                ayarlar_res = cur.fetchone()
+                if duzenlenecek_sinav:
+                    cur.execute("SELECT tolerans, kitapcik_turu FROM sinav_ayarlari WHERE sinav_kodu=%s", (duzenlenecek_sinav,))
+                    ayarlar_res = cur.fetchone()
 
-                mevcut_tolerans = int(ayarlar_res[0]) if (ayarlar_res and ayarlar_res[0] is not None) else 6
-                mevcut_kturu = ayarlar_res[1] if (ayarlar_res and ayarlar_res[1] is not None) else "Çoklu Kitapçık (A ve B)"
+                    mevcut_tolerans = int(ayarlar_res[0]) if (ayarlar_res and ayarlar_res[0] is not None) else 6
+                    mevcut_kturu = ayarlar_res[1] if (ayarlar_res and ayarlar_res[1] is not None) else "Çoklu Kitapçık (A ve B)"
 
-                col_e1, col_e2 = st.columns(2)
-                with col_e1: yeni_tolerans = st.number_input("Güncel Çift Okuma Tolerans Farkı", min_value=0, value=mevcut_tolerans)
-                with col_e2: yeni_kturu = st.radio("Sınav Formatını Değiştir", ["Tek Kitapçık (Standart)", "Çoklu Kitapçık (A ve B)"], index=0 if "Tek" in mevcut_kturu else 1)
+                    col_e1, col_e2 = st.columns(2)
+                    with col_e1: yeni_tolerans = st.number_input("Güncel Çift Okuma Tolerans Farkı", min_value=0, value=mevcut_tolerans, key=f"tol_{duzenlenecek_sinav}")
+                    with col_e2: yeni_kturu = st.radio("Sınav Formatını Değiştir", ["Tek Kitapçık (Standart)", "Çoklu Kitapçık (A ve B)"], index=0 if "Tek" in mevcut_kturu else 1, key=f"kt_{duzenlenecek_sinav}")
 
-                df_mevcut_tos = pd.read_sql_query('SELECT ana_bolum AS "Ana Bölüm", alt_bolum AS "Alt Bölüm (A Kitapçığı Yeri)", b_grubu_karsiligi AS "B Kitapçığındaki Yeri (İsteğe Bağlı)", kazanimlar AS "Ölçülen Kazanımlar", max_puan AS "Max Puan" FROM sinav_tos WHERE sinav_kodu=%s', conn, params=(duzenlenecek_sinav,))
-                df_mevcut_tos["Max Puan"] = df_mevcut_tos["Max Puan"].astype(str).str.replace(".", ",")
+                    df_mevcut_tos = pd.read_sql_query('SELECT ana_bolum AS "Ana Bölüm", alt_bolum AS "Alt Bölüm (A Kitapçığı Yeri)", b_grubu_karsiligi AS "B Kitapçığındaki Yeri (İsteğe Bağlı)", kazanimlar AS "Ölçülen Kazanımlar", max_puan AS "Max Puan" FROM sinav_tos WHERE sinav_kodu=%s', conn, params=(duzenlenecek_sinav,))
+                    df_mevcut_tos["Max Puan"] = df_mevcut_tos["Max Puan"].astype(str).str.replace(".", ",")
 
-                edit_col_config = {
-                    "Ana Bölüm": st.column_config.SelectboxColumn("Ana Bölüm", options=ANA_BOLUMLER, required=True),
-                    "Alt Bölüm (A Kitapçığı Yeri)": st.column_config.TextColumn("Bölüm Adı / Yeri", required=True),
-                    "Max Puan": st.column_config.TextColumn("Max Puan")
-                }
-                if "Çoklu" in yeni_kturu:
-                    edit_col_config["B Kitapçığındaki Yeri (İsteğe Bağlı)"] = st.column_config.TextColumn("B Kitapçığındaki Yeri")
-                else:
-                    edit_col_config["B Kitapçığındaki Yeri (İsteğe Bağlı)"] = None
+                    edit_col_config = {
+                        "Ana Bölüm": st.column_config.SelectboxColumn("Ana Bölüm", options=ANA_BOLUMLER, required=True),
+                        "Alt Bölüm (A Kitapçığı Yeri)": st.column_config.TextColumn("Bölüm Adı / Yeri", required=True),
+                        "Max Puan": st.column_config.TextColumn("Max Puan")
+                    }
+                    if "Çoklu" in yeni_kturu:
+                        edit_col_config["B Kitapçığındaki Yeri (İsteğe Bağlı)"] = st.column_config.TextColumn("B Kitapçığındaki Yeri")
+                    else:
+                        edit_col_config["B Kitapçığındaki Yeri (İsteğe Bağlı)"] = None
 
-                st.markdown("**Güncel Belirtke Tablosu (ToS):**")
-                guncel_tos = st.data_editor(df_mevcut_tos, num_rows="dynamic", column_config=edit_col_config, use_container_width=True, key="edit_tos_editor")
+                    st.markdown("**Güncel Belirtke Tablosu (ToS):**")
+                    guncel_tos = st.data_editor(df_mevcut_tos, num_rows="dynamic", column_config=edit_col_config, use_container_width=True, key=f"edit_tos_editor_{duzenlenecek_sinav}")
 
-                if st.button("💾 Değişiklikleri Kaydet (Sınavı Güncelle)", type="primary"):
-                    cur.execute("UPDATE sinav_ayarlari SET tolerans=%s, kitapcik_turu=%s WHERE sinav_kodu=%s", (yeni_tolerans, yeni_kturu, duzenlenecek_sinav))
-                    cur.execute("DELETE FROM sinav_tos WHERE sinav_kodu=%s", (duzenlenecek_sinav,))
-                    tos_data = []
-                    for _, row in guncel_tos.iterrows():
-                        saf_max = float(str(row.get('Max Puan', '0')).replace(',', '.'))
-                        b_grubu = str(row.get('B Kitapçığındaki Yeri (İsteğe Bağlı)', '')).strip() if "Çoklu" in yeni_kturu else ""
-                        tos_data.append((duzenlenecek_sinav, row['Ana Bölüm'], row['Alt Bölüm (A Kitapçığı Yeri)'], row['Ölçülen Kazanımlar'], saf_max, b_grubu))
-                    if tos_data:
-                        cur.executemany("INSERT INTO sinav_tos (sinav_kodu, ana_bolum, alt_bolum, kazanimlar, max_puan, b_grubu_karsiligi) VALUES (%s, %s, %s, %s, %s, %s)", tos_data)
-                    conn.commit(); st.success(f"{duzenlenecek_sinav} başarıyla güncellendi!")
+                    if st.button("💾 Değişiklikleri Kaydet (Sınavı Güncelle)", type="primary"):
+                        cur.execute("UPDATE sinav_ayarlari SET tolerans=%s, kitapcik_turu=%s WHERE sinav_kodu=%s", (yeni_tolerans, yeni_kturu, duzenlenecek_sinav))
+                        cur.execute("DELETE FROM sinav_tos WHERE sinav_kodu=%s", (duzenlenecek_sinav,))
+                        tos_data = []
+                        for _, row in guncel_tos.iterrows():
+                            saf_max = float(str(row.get('Max Puan', '0')).replace(',', '.'))
+                            b_grubu = str(row.get('B Kitapçığındaki Yeri (İsteğe Bağlı)', '')).strip() if "Çoklu" in yeni_kturu else ""
+                            tos_data.append((duzenlenecek_sinav, row['Ana Bölüm'], row['Alt Bölüm (A Kitapçığı Yeri)'], row['Ölçülen Kazanımlar'], saf_max, b_grubu))
+                        if tos_data:
+                            cur.executemany("INSERT INTO sinav_tos (sinav_kodu, ana_bolum, alt_bolum, kazanimlar, max_puan, b_grubu_karsiligi) VALUES (%s, %s, %s, %s, %s, %s)", tos_data)
+                        conn.commit(); st.success(f"{duzenlenecek_sinav} başarıyla güncellendi!")
                 st.divider()
 
                 st.markdown("### 🗑️ Sınav Silme (Çift Güvenlikli Kalkan)")
-                silinecek_sinav = st.selectbox("Silinecek Sınavı Seçin", df_sinav_durum['sinav_kodu'].tolist(), key="sil_sec")
-                silme_onay = st.checkbox("⚠️ Bu sınavı ve öğrencilere ait tüm not kayıtlarını kalıcı olarak silmeyi onaylıyorum.")
-                silme_sifre = st.text_input("İşlemi onaylamak için giriş şifrenizi tekrar girin:", type="password")
+                silinecek_sinav = _yonetim_kademeli_sinav("sil_exam", "3. Silinecek Sınav")
+                if silinecek_sinav:
+                    silme_onay = st.checkbox("⚠️ Bu sınavı ve öğrencilere ait tüm not kayıtlarını kalıcı olarak silmeyi onaylıyorum.")
+                    silme_sifre = st.text_input("İşlemi onaylamak için giriş şifrenizi tekrar girin:", type="password")
 
-                if st.button("🗑️ Seçili Sınavı Tamamen Sil"):
-                    if not silme_onay:
-                        st.error("Lütfen yukarıdaki onay kutusunu işaretleyin.")
-                    else:
-                        cur.execute("SELECT sifre FROM kullanicilar WHERE kullanici_adi=%s", (st.session_state['kullanici_adi'],))
-                        admin_hash = cur.fetchone()[0]
-                        if sifre_dogrula(silme_sifre, admin_hash):
-                            cur.execute("DELETE FROM sinavlar WHERE sinav_kodu=%s", (silinecek_sinav,))
-                            conn.commit()
-                            st.success(f"{silinecek_sinav} sınavı ve tüm verileri sistemden kalıcı olarak silindi!")
-                            st.rerun()
+                    if st.button("🗑️ Seçili Sınavı Tamamen Sil"):
+                        if not silme_onay:
+                            st.error("Lütfen yukarıdaki onay kutusunu işaretleyin.")
                         else:
-                            st.error("Şifre hatalı! Güvenlik nedeniyle silme işlemi reddedildi.")
+                            cur.execute("SELECT sifre FROM kullanicilar WHERE kullanici_adi=%s", (st.session_state['kullanici_adi'],))
+                            admin_hash = cur.fetchone()[0]
+                            if sifre_dogrula(silme_sifre, admin_hash):
+                                cur.execute("DELETE FROM sinavlar WHERE sinav_kodu=%s", (silinecek_sinav,))
+                                conn.commit()
+                                st.success(f"{silinecek_sinav} sınavı ve tüm verileri sistemden kalıcı olarak silindi!")
+                                st.rerun()
+                            else:
+                                st.error("Şifre hatalı! Güvenlik nedeniyle silme işlemi reddedildi.")
             else:
                 st.info("Sistemde kayıtlı sınav yok.")
 

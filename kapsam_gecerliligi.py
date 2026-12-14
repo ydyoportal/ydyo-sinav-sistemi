@@ -12,7 +12,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib import colors
 
-from db_utils import get_db_connection, get_arsivli_moduller
+from db_utils import get_db_connection, get_arsivli_moduller, filtrele_sube_sinavlari
 from rapor_motoru import FONT_HEADING, FONT_BODY, FONT_BODY_MED, pdf_txt
 
 DAVIS_SECENEKLERI = [
@@ -460,8 +460,34 @@ def render_admin_kapsam_analizi():
         if not sinavlar:
             st.warning("Sistemde kayıtlı sınav yok.")
         else:
+            sec_sinav = None
             with st.container(border=True):
-                sec_sinav = st.selectbox("Analiz Edilecek Sınavı Seçin", sinavlar, key="kg_admin_sinav")
+                kg_moduller = sorted(set(s.split("_")[0] for s in sinavlar))
+                ck1, ck2, ck3 = st.columns([1, 1.2, 2])
+                with ck1:
+                    kg_mod = st.selectbox("1. Modül", kg_moduller, index=len(kg_moduller) - 1, key="kg_admin_mod")
+                cur.execute(
+                    """
+                    SELECT DISTINCT sube FROM ogrenciler WHERE modul=%s AND sube IS NOT NULL AND TRIM(sube) != ''
+                    UNION
+                    SELECT DISTINCT sube FROM hoca_atamalari WHERE modul=%s AND sube IS NOT NULL AND TRIM(sube) != ''
+                    ORDER BY sube
+                    """,
+                    (kg_mod, kg_mod),
+                )
+                kg_subeler = [r[0] for r in cur.fetchall()]
+                with ck2:
+                    kg_sube = st.selectbox("2. Şube", ["Tüm Şubeler"] + kg_subeler, key="kg_admin_sube")
+                mod_sinavlari = [s for s in sinavlar if s.split("_")[0] == kg_mod]
+                filtreli_sinavlar = mod_sinavlari if kg_sube == "Tüm Şubeler" else filtrele_sube_sinavlari(mod_sinavlari, kg_mod, kg_sube)
+                with ck3:
+                    if filtreli_sinavlar:
+                        sec_sinav = st.selectbox("3. Analiz Edilecek Sınav", filtreli_sinavlar, key="kg_admin_sinav")
+                    else:
+                        st.warning(f"{kg_mod} / {kg_sube} için sınav bulunamadı.")
+            if not sec_sinav:
+                cur.close(); conn.close()
+                return
 
             df_tos = pd.read_sql_query(
                 "SELECT ana_bolum, alt_bolum, kazanimlar, max_puan FROM sinav_tos WHERE sinav_kodu=%s",
