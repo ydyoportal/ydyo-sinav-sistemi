@@ -196,13 +196,48 @@ def _render_hoca_not_girisi():
         kullanilan_etiket.add(etk)
         cift_ort_etiketler.append((etk, c1, c2, c3))
 
-    ort_mesaj = None
-    if cift_ort_etiketler:
-        etk_isimleri = ", ".join(f"**{etk}**" for etk, _, _, _ in cift_ort_etiketler)
-        ort_mesaj = (
-            f"🛡️ **Merkezi Çift Okuma Koruması:** {etk_isimleri} puanları Ölçme & Değerlendirme Ofisi tarafından arka planda girilir. "
-            "Tabloda yalnızca salt okunur **ortalama** puanı görebilirsiniz; tüm girişler tamamlandığında **OBS Excel İndirme** butonu otomatik açılır."
+    cift_bolum_adlari = list(dict.fromkeys(
+        etk.replace(" (Ort.)", "").strip() for etk, _, _, _ in cift_ort_etiketler
+    ))
+    tek_okuma_ozel = []
+    for _col in max_puan_sozlugu.keys():
+        if _col in gizli_cift_sutunlar:
+            continue
+        _low = _col.lower()
+        if "writing" in _low and "Writing" not in tek_okuma_ozel:
+            tek_okuma_ozel.append("Writing")
+        elif "speaking" in _low and "Speaking" not in tek_okuma_ozel:
+            tek_okuma_ozel.append("Speaking")
+
+    bilgi_maddeleri = []
+    if cift_bolum_adlari:
+        if len(cift_bolum_adlari) == 1:
+            bilgi_maddeleri.append(
+                f"• **{cift_bolum_adlari[0]}** bölümü çift değerlendiricili olduğundan not girişi **Ölçme ve Değerlendirme Ofisi** tarafından yapılacaktır; "
+                "tabloda yalnızca salt okunur ortalama puanı görebilirsiniz."
+            )
+        else:
+            bilgi_maddeleri.append(
+                f"• **{' ve '.join(cift_bolum_adlari)}** bölümleri çift değerlendiricili olduğundan not girişleri **Ölçme ve Değerlendirme Ofisi** tarafından yapılacaktır; "
+                "tabloda yalnızca salt okunur ortalama puanları görebilirsiniz."
+            )
+
+    if tek_okuma_ozel:
+        if len(tek_okuma_ozel) == 1:
+            bilgi_maddeleri.append(
+                f"• **{tek_okuma_ozel[0]}** bölümü tek okuma olarak yapılandırıldığından not girişinin diğer bölümlerle birlikte tarafınızca yapılması gerekmektedir."
+            )
+        else:
+            bilgi_maddeleri.append(
+                f"• **{' ve '.join(tek_okuma_ozel)}** bölümleri tek okuma olarak yapılandırıldığından not girişlerinin diğer bölümlerle birlikte tarafınızca yapılması gerekmektedir."
+            )
+
+    if cift_bolum_adlari:
+        bilgi_maddeleri.append(
+            "• Tüm bölüm notları eksiksiz tamamlandığında alttaki **OBS İçin Excel İndir** butonu otomatik olarak aktifleşecektir."
         )
+
+    ort_mesaj = ("ℹ️ **Sınav Not Girişi Bilgilendirmesi:**\n\n" + "\n".join(bilgi_maddeleri)) if bilgi_maddeleri else None
 
     safe_b_map = {}
     reverse_b_map = {}

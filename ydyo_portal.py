@@ -69,13 +69,15 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
     }}
 
     /* Ana alandaki tüm metin, etiket, caption ve widget yazılarının görünürlük garantisi */
+    [data-testid="stMain"] p, [data-testid="stMain"] li, [data-testid="stMain"] label, [data-testid="stMain"] span,
     .main p, .main li, .main label, .main span,
-    [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
-    [data-testid="stMarkdownContainer"] p,
-    [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {{
+    [data-testid="stMain"] [data-testid="stWidgetLabel"], [data-testid="stMain"] [data-testid="stWidgetLabel"] p,
+    [data-testid="stMain"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stMain"] [data-testid="stCaptionContainer"], [data-testid="stMain"] [data-testid="stCaptionContainer"] p {{
         color: var(--text-main) !important;
     }}
-    [data-testid="stCaptionContainer"] p {{
+    [data-testid="stMain"] [data-testid="stCaptionContainer"] p,
+    .main [data-testid="stCaptionContainer"] p {{
         color: var(--text-muted) !important;
     }}
 
@@ -128,16 +130,41 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
         color: var(--text-main) !important;
     }}
 
-    /* Sol Menü (Her iki temada da kurumsal koyu lacivert) */
+    /* Sol Menü (Her iki temada da kurumsal koyu lacivert ve net beyaz metin) */
     [data-testid="stSidebar"] {{ background-color: #1A365D !important; }}
-    [data-testid="stSidebar"] * {{ color: #FFFFFF !important; }}
-    [data-testid="stSidebar"] button {{
+    [data-testid="stSidebar"] *,
+    [data-testid="stSidebar"] p,
+    [data-testid="stSidebar"] span,
+    [data-testid="stSidebar"] label,
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"],
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stSidebar"] [data-testid="stCheckbox"] label,
+    [data-testid="stSidebar"] [data-testid="stCheckbox"] p,
+    [data-testid="stSidebar"] [data-testid="stCheckbox"] span,
+    [data-testid="stSidebar"] [data-testid="stExpander"] summary,
+    [data-testid="stSidebar"] [data-testid="stExpander"] summary p {{
+        color: #FFFFFF !important;
+    }}
+    [data-testid="stSidebar"] [data-testid="stExpander"] {{
+        background-color: rgba(255, 255, 255, 0.08) !important;
+        border: 1px solid rgba(255, 255, 255, 0.22) !important;
+        border-radius: 8px !important;
+    }}
+    [data-testid="stSidebar"] button,
+    [data-testid="stSidebar"] button[kind="secondary"] {{
         background-color: rgba(255, 255, 255, 0.12) !important;
         border: 1px solid rgba(255, 255, 255, 0.28) !important;
         color: #FFFFFF !important;
         border-radius: 8px !important;
         font-weight: 600 !important;
         transition: all 0.2s ease;
+    }}
+    [data-testid="stSidebar"] button p,
+    [data-testid="stSidebar"] button span,
+    [data-testid="stSidebar"] button[kind="secondary"] p,
+    [data-testid="stSidebar"] button[kind="secondary"] span {{
+        color: #FFFFFF !important;
     }}
     [data-testid="stSidebar"] button:hover {{
         background-color: #E84C0F !important;
