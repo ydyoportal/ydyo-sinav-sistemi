@@ -1,0 +1,17 @@
+# Gizli şifre ve veritabanı bağlantıları
+.streamlit/secrets.toml
+.env
+
+# Öğrenci verileri, Excel ve yedekler (KVKK Koruması)
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*.zip
+
+# Python ve yerel sanal ortam dosyaları
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+Thumbs.db
