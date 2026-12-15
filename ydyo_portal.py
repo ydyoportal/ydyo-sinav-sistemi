@@ -177,7 +177,14 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
     }}
 
     /* Birincil ve İkincil Butonlar */
-    button[kind="primary"] {{
+    [data-testid="stMain"] button[kind="primary"],
+    [data-testid="stMain"] button[kind="primaryFormSubmit"],
+    [data-testid="stMain"] button[data-testid="stBaseButton-primary"],
+    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"],
+    button[kind="primary"],
+    button[kind="primaryFormSubmit"],
+    button[data-testid="stBaseButton-primary"],
+    button[data-testid="stBaseButton-primaryFormSubmit"] {{
         background-color: #E84C0F !important;
         border-color: #E84C0F !important;
         color: #FFFFFF !important;
@@ -185,12 +192,43 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
         border-radius: 8px !important;
         transition: all 0.2s ease;
     }}
-    button[kind="primary"] p, button[kind="primary"] span {{
+    [data-testid="stMain"] button[kind="primary"] [data-testid="stMarkdownContainer"],
+    [data-testid="stMain"] button[kind="primary"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stMain"] button[kind="primary"] [data-testid="stMarkdownContainer"] span,
+    [data-testid="stMain"] button[kind="primaryFormSubmit"] [data-testid="stMarkdownContainer"],
+    [data-testid="stMain"] button[kind="primaryFormSubmit"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stMain"] button[kind="primaryFormSubmit"] [data-testid="stMarkdownContainer"] span,
+    [data-testid="stMain"] button[data-testid="stBaseButton-primary"] [data-testid="stMarkdownContainer"],
+    [data-testid="stMain"] button[data-testid="stBaseButton-primary"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stMain"] button[data-testid="stBaseButton-primary"] [data-testid="stMarkdownContainer"] span,
+    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] [data-testid="stMarkdownContainer"],
+    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] [data-testid="stMarkdownContainer"] span,
+    [data-testid="stMain"] button[kind="primary"] *,
+    [data-testid="stMain"] button[kind="primaryFormSubmit"] *,
+    [data-testid="stMain"] button[data-testid="stBaseButton-primary"] *,
+    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] *,
+    button[kind="primary"] p,
+    button[kind="primary"] span,
+    button[kind="primaryFormSubmit"] p,
+    button[kind="primaryFormSubmit"] span,
+    button[data-testid="stBaseButton-primary"] p,
+    button[data-testid="stBaseButton-primary"] span,
+    button[data-testid="stBaseButton-primaryFormSubmit"] p,
+    button[data-testid="stBaseButton-primaryFormSubmit"] span {{
         color: #FFFFFF !important;
     }}
-    button[kind="primary"]:hover {{
+    [data-testid="stMain"] button[kind="primary"]:hover,
+    [data-testid="stMain"] button[kind="primaryFormSubmit"]:hover,
+    [data-testid="stMain"] button[data-testid="stBaseButton-primary"]:hover,
+    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"]:hover,
+    button[kind="primary"]:hover,
+    button[kind="primaryFormSubmit"]:hover,
+    button[data-testid="stBaseButton-primary"]:hover,
+    button[data-testid="stBaseButton-primaryFormSubmit"]:hover {{
         background-color: #CC400A !important;
         border-color: #CC400A !important;
+        color: #FFFFFF !important;
         transform: translateY(-1px);
     }}
     button[kind="secondary"] {{
@@ -240,9 +278,17 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
     }}
     .c-header-title {{ font-family: 'DM Sans', sans-serif; font-size: 18px; font-weight: 700; color: #FFFFFF !important; margin: 0; }}
     .c-header-sub {{ font-family: 'Jost', sans-serif; font-size: 12.5px; color: #CBD5E1 !important; margin-top: 2px; }}
+    [data-testid="stMain"] .c-header-bar span.c-badge-open,
+    .main .c-header-bar span.c-badge-open,
     .c-badge-open {{ background-color: rgba(22, 163, 74, 0.22); color: #86EFAC !important; border: 1px solid #22C55E; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
+    [data-testid="stMain"] .c-header-bar span.c-badge-locked,
+    .main .c-header-bar span.c-badge-locked,
     .c-badge-locked {{ background-color: rgba(220, 38, 38, 0.28); color: #FCA5A5 !important; border: 1px solid #EF4444; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
-    .c-badge-role {{ background-color: rgba(232, 76, 15, 0.25); color: #FDBA74 !important; border: 1px solid #E84C0F; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
+    [data-testid="stMain"] .c-header-bar span.c-badge-role,
+    .main .c-header-bar span.c-badge-role,
+    .c-badge-role {{ background-color: rgba(232, 76, 15, 0.25); color: #FFFFFF !important; border: 1px solid #E84C0F; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
+    [data-testid="stMain"] .c-header-bar span.c-badge-readonly,
+    .main .c-header-bar span.c-badge-readonly,
     .c-badge-readonly {{ background-color: rgba(59, 130, 246, 0.22); color: #BFDBFE !important; border: 1px solid #60A5FA; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
 
     /* Kurumsal KPI Kartları */
