@@ -20,6 +20,26 @@ def _has_entry(val):
     return s not in ["", "nan", "None", "<NA>"]
 
 
+def _is_girdi(val):
+    if val is None:
+        return True
+    if isinstance(val, bool):
+        return val
+    s = str(val).strip().lower()
+    if s in ["false", "0", "0.0", "no", "hayır", "hayir"]:
+        return False
+    return True
+
+
+def _is_score_entered(raw_val, num_val):
+    if not _has_entry(raw_val):
+        return False
+    if num_val > 0:
+        return True
+    # Kullanıcının bilerek "0" girmesi ile önceki kayıttan kalan boş "0,0" değerini ayır
+    return str(raw_val).strip() == "0"
+
+
 def _cift_okuma_etiket(c1: str) -> str:
     ana = c1.split(" - ")[0].strip()
     low = ana.lower()
@@ -36,8 +56,8 @@ def _hesapla_cift_okuma_ort(row, c1, c2, c3, tolerans):
     """Döner: (ortalama_puan, tamamlandi_mi)"""
     v1 = _to_float_safe(row.get(c1, 0))
     v2 = _to_float_safe(row.get(c2, 0))
-    has1 = _has_entry(row.get(c1, "")) and v1 > 0
-    has2 = _has_entry(row.get(c2, "")) and v2 > 0
+    has1 = _is_score_entered(row.get(c1, ""), v1)
+    has2 = _is_score_entered(row.get(c2, ""), v2)
 
     if not (has1 and has2):
         # Henüz iki okuma da tamamlanmadı
@@ -47,12 +67,12 @@ def _hesapla_cift_okuma_ort(row, c1, c2, c3, tolerans):
             return round(v2, 2), False
         return 0.0, False
 
-    if abs(v1 - v2) > tolerans:
-        has3 = bool(c3) and _has_entry(row.get(c3, "")) and _to_float_safe(row.get(c3, 0)) > 0
+    if round(abs(v1 - v2), 2) > tolerans:
+        v3 = _to_float_safe(row.get(c3, 0)) if c3 else 0.0
+        has3 = bool(c3) and _is_score_entered(row.get(c3, ""), v3)
         if c3 is not None and not has3:
             return round((v1 + v2) / 2.0, 2), False
         if has3:
-            v3 = _to_float_safe(row.get(c3, 0))
             diff1 = abs(v3 - v1)
             diff2 = abs(v3 - v2)
             if diff1 < diff2:
@@ -574,7 +594,7 @@ def render_cift_okuma_girisi():
     st.markdown(
         '<div class="c-header-bar">'
         '<div><div class="c-header-title">🎙️ Speaking &amp; Writing (Çift Okuma) Giriş Merkezi</div>'
-        '<div class="c-header-sub">Admin &amp; Testing Paneli · Sınıf hocasının girdiği diğer bölüm notları korunur; ortalamalar ve OBS kilidi otomatik güncellenir</div></div>'
+        '<div class="c-header-sub">Admin &amp; Testing Paneli · Sınava girmedi işaretleme, tolerans kontrolü ve merkezi çift okuma puanlaması</div></div>'
         '<div><span class="c-badge-role">Merkezi Puanlama</span></div>'
         '</div>',
         unsafe_allow_html=True,
@@ -584,6 +604,10 @@ def render_cift_okuma_girisi():
         _msg = st.session_state.pop("cift_okuma_mesaj")
         st.success(_msg)
         st.toast(_msg, icon="✅")
+
+    if st.session_state.get("cift_okuma_tol_toast"):
+        _t_msg = st.session_state.pop("cift_okuma_tol_toast")
+        st.toast(_t_msg, icon="⚠️")
 
     conn = get_db_connection()
     cur = conn.cursor()
@@ -676,6 +700,7 @@ def render_cift_okuma_girisi():
         (" 1", " 2", " 3"),
         ("1.", "2.", "3."),
     ]
+    ucuncu_isaretler = ["3. okuma", "3rd", "3. hoca", "(3)", "okuma 3", "rater 3"]
 
     cift_okumalar = []
     islenenler = set()
@@ -692,6 +717,17 @@ def render_cift_okuma_girisi():
                     if hedef_c3 in max_puan_sozlugu:
                         c3_match = hedef_c3
                     break
+        # 3. okuma sütunu farklı alt bölüm adıyla tanımlandıysa aynı becerideki 3. okuma sütununu yakala
+        if c2_match and c3_match is None:
+            beceri_low = "speaking" if "speaking" in col1.lower() else ("writing" if "writing" in col1.lower() else "")
+            if beceri_low:
+                for cand in current_tos_cols:
+                    if cand in islenenler or cand in (col1, c2_match):
+                        continue
+                    cl = cand.lower()
+                    if beceri_low in cl and any(u in cl for u in ucuncu_isaretler):
+                        c3_match = cand
+                        break
         if c2_match:
             cift_okumalar.append((col1, c2_match, c3_match))
             islenenler.update([col1, c2_match])
@@ -716,7 +752,6 @@ def render_cift_okuma_girisi():
 
     ort_col_names = [etk for etk, _, _, _ in cift_ort_etiketler]
     diger_sutunlar = [c for c in current_tos_cols if c not in islenenler]
-    base_cols = ["Ogrenci_No", "Ad_Soyad", "Sınava Girdi", "Kitapçık", "Sınav Notu"]
 
     cur.execute("SELECT veri_json FROM notlar WHERE sinav_kodu=%s AND sube=%s", (sec_sinav, sec_sube))
     kaydedilmis_veri = cur.fetchone()
@@ -746,6 +781,9 @@ def render_cift_okuma_girisi():
         df_kayit.insert(3, "Kitapçık", "A")
         df_kayit["Sınav Notu"] = 0.0
 
+    df_kayit = df_kayit.reset_index(drop=True)
+    df_kayit["Sınava Girdi"] = df_kayit["Sınava Girdi"].apply(_is_girdi).astype(bool)
+
     for nc in current_tos_cols:
         if nc not in df_kayit.columns:
             df_kayit[nc] = ""
@@ -754,48 +792,106 @@ def render_cift_okuma_girisi():
 
     df_kayit["Sınav Notu"] = pd.to_numeric(df_kayit["Sınav Notu"], errors="coerce").fillna(0.0)
 
-    # Mevcut ortalamaları ve tamamlanma istatistiklerini hesapla
+    # Mevcut ortalamaları, durum etiketlerini ve tolerans aşımı uyarılarını hesapla
     tamamlanan_say = 0
     aktif_say = 0
+    girmeyen_say = 0
+    mevcut_tol_uyarilari = []
+    durum_listesi = []
+
     for idx, r in df_kayit.iterrows():
         girdi_mi = bool(r.get("Sınava Girdi", True))
-        if girdi_mi:
-            aktif_say += 1
+        if not girdi_mi:
+            girmeyen_say += 1
+            for etk, _, _, _ in cift_ort_etiketler:
+                df_kayit.at[idx, etk] = 0.0
+            durum_listesi.append("🚫 Girmedi")
+            continue
+
+        aktif_say += 1
         hepsi_tamam = True
+        satir_uyari_etiketleri = []
+        satir_tamam_etiketleri = []
+        satir_eksik = False
+
         for etk, col1, col2, col3 in cift_ort_etiketler:
+            v1 = _to_float_safe(r.get(col1, 0))
+            v2 = _to_float_safe(r.get(col2, 0))
+            has1 = _is_score_entered(r.get(col1, ""), v1)
+            has2 = _is_score_entered(r.get(col2, ""), v2)
+            v3 = _to_float_safe(r.get(col3, 0)) if col3 else 0.0
+            has3 = bool(col3) and _is_score_entered(r.get(col3, ""), v3)
+            beceri_ad = etk.replace(" (Ort.)", "").strip()
+
             ort_v, ok_mi = _hesapla_cift_okuma_ort(r, col1, col2, col3, tolerans)
-            df_kayit.at[idx, etk] = ort_v if girdi_mi else 0.0
-            if girdi_mi and not ok_mi:
+            df_kayit.at[idx, etk] = ort_v
+
+            if has1 and has2:
+                fark = round(abs(v1 - v2), 2)
+                if fark > tolerans:
+                    if has3:
+                        satir_tamam_etiketleri.append(f"✅ 3. Okuma Tamam (Fark: {fark:g})")
+                    else:
+                        hepsi_tamam = False
+                        satir_uyari_etiketleri.append(f"⚠️ 3. Okuma Gerekli (Fark: {fark:g})")
+                        ek_not = "" if col3 else " — *(ToS'ta 3. Okuma sütunu tanımlı değil)*"
+                        mevcut_tol_uyarilari.append(
+                            f"**{r.get('Ogrenci_No', '')} — {r.get('Ad_Soyad', '')}** ({beceri_ad}): "
+                            f"1. Okuma: **{v1:g}**, 2. Okuma: **{v2:g}** → Fark: **{fark:g}** (Tolerans: ±{tolerans}){ek_not}"
+                        )
+                else:
+                    satir_tamam_etiketleri.append(f"✅ Uygun (Fark: {fark:g})")
+            else:
                 hepsi_tamam = False
-        if girdi_mi and hepsi_tamam:
+                satir_eksik = True
+
+        if hepsi_tamam:
             tamamlanan_say += 1
 
+        if satir_uyari_etiketleri:
+            durum_listesi.append(" | ".join(satir_uyari_etiketleri))
+        elif satir_eksik:
+            durum_listesi.append("⏳ Eksik Okuma")
+        else:
+            durum_listesi.append(" | ".join(satir_tamam_etiketleri) if satir_tamam_etiketleri else "✅ Tamam")
+
+    df_kayit["Tolerans Durumu"] = durum_listesi
+    ort_genel_str = (
+        f"{df_kayit[df_kayit['Sınava Girdi'] & (df_kayit['Sınav Notu'] > 0)]['Sınav Notu'].mean():.1f}"
+        if (df_kayit["Sınava Girdi"] & (df_kayit["Sınav Notu"] > 0)).any()
+        else "0.0"
+    )
+    tol_asan_say = len(mevcut_tol_uyarilari)
+
     st.markdown(
-        f'<div class="c-kpi-grid">'
-        f'<div class="c-kpi-card accent"><div class="c-kpi-lbl">Çift Okuma Tamamlanan</div><div class="c-kpi-val">{tamamlanan_say} / {aktif_say}</div></div>'
-        f'<div class="c-kpi-card"><div class="c-kpi-lbl">Tolerans Sınırı</div><div class="c-kpi-val">±{tolerans} Puan</div></div>'
-        f'<div class="c-kpi-card"><div class="c-kpi-lbl">Şube Genel Ort.</div><div class="c-kpi-val">{df_kayit[df_kayit["Sınav Notu"] > 0]["Sınav Notu"].mean():.1f}</div></div>'
-        f'</div>' if (df_kayit["Sınav Notu"] > 0).any() else
-        f'<div class="c-kpi-grid">'
-        f'<div class="c-kpi-card accent"><div class="c-kpi-lbl">Çift Okuma Tamamlanan</div><div class="c-kpi-val">{tamamlanan_say} / {aktif_say}</div></div>'
-        f'<div class="c-kpi-card"><div class="c-kpi-lbl">Tolerans Sınırı</div><div class="c-kpi-val">±{tolerans} Puan</div></div>'
-        f'<div class="c-kpi-card"><div class="c-kpi-lbl">Şube Genel Ort.</div><div class="c-kpi-val">0.0</div></div>'
+        f'<div class="c-kpi-grid" style="grid-template-columns: repeat(4, 1fr);">'
+        f'<div class="c-kpi-card {"accent" if tol_asan_say > 0 else ""}"><div class="c-kpi-lbl">Tolerans Aşan (3. Okuma)</div><div class="c-kpi-val">{tol_asan_say}</div></div>'
+        f'<div class="c-kpi-card"><div class="c-kpi-lbl">Tamamlanan / Giren</div><div class="c-kpi-val">{tamamlanan_say} / {aktif_say}</div></div>'
+        f'<div class="c-kpi-card"><div class="c-kpi-lbl">Sınava Girmedi</div><div class="c-kpi-val">{girmeyen_say}</div></div>'
+        f'<div class="c-kpi-card"><div class="c-kpi-lbl">Tolerans / Şube Ort.</div><div class="c-kpi-val">±{tolerans} · {ort_genel_str}</div></div>'
         f'</div>',
         unsafe_allow_html=True,
     )
 
-    st.info(
-        f"📌 **Tolerans Kuralı (±{tolerans} puan):** 1. ve 2. okuma arasındaki fark **{tolerans}** puanı aşarsa sistem kaydı durdurarak **3. Okuma** girişini ister. "
-        "Sınıf hocasının girdiği diğer bölüm puanları bu işlemden kesinlikle etkilenmez."
-    )
+    if mevcut_tol_uyarilari:
+        st.error(
+            f"⚠️ **TOLERANS FARKI UYARISI ({len(mevcut_tol_uyarilari)} kayıt ±{tolerans} puan sınırını aşıyor — 3. Okuma Gerekli):**\n\n"
+            + "\n".join(f"- {u}" for u in mevcut_tol_uyarilari)
+        )
+    else:
+        st.info(
+            f"📌 **Tolerans Kuralı (±{tolerans} puan):** Sınava girmeyen öğrencilerin **Sınava Girdi** işaretini kaldırabilirsiniz. "
+            f"1. ve 2. okuma arasındaki fark **{tolerans}** puanı aşarsa notlarınız kaybolmadan kaydedilir ve ilgili öğrenciler kırmızı uyarı listesinde gösterilir."
+        )
 
-    gorunum_cols = ["Ogrenci_No", "Ad_Soyad", "Sınava Girdi"] + cift_sutunlar_sirali + ort_col_names + ["Sınav Notu"]
+    gorunum_cols = ["Ogrenci_No", "Ad_Soyad", "Sınava Girdi"] + cift_sutunlar_sirali + ort_col_names + ["Tolerans Durumu", "Sınav Notu"]
     df_view = df_kayit[gorunum_cols].copy()
 
     col_conf = {
         "Ogrenci_No": st.column_config.TextColumn("Öğrenci No", disabled=True),
         "Ad_Soyad": st.column_config.TextColumn("Ad Soyad", disabled=True, pinned=True),
-        "Sınava Girdi": st.column_config.CheckboxColumn("Sınava Girdi", disabled=True),
+        "Sınava Girdi": st.column_config.CheckboxColumn("Sınava Girdi", help="Sınava girmeyen öğrencilerin işaretini kaldırın"),
+        "Tolerans Durumu": st.column_config.TextColumn("Tolerans Durumu", disabled=True),
         "Sınav Notu": st.column_config.NumberColumn("Toplam Sınav Notu", disabled=True, format="%.2f"),
     }
     for c in cift_sutunlar_sirali:
@@ -814,9 +910,12 @@ def render_cift_okuma_girisi():
         kaydet_co = st.form_submit_button("💾 Speaking & Writing Notlarını Buluta Kaydet", type="primary", disabled=is_locked, use_container_width=True)
 
     if kaydet_co and not is_locked:
-        hatalar = []
-        df_to_save = df_kayit.drop(columns=ort_col_names, errors="ignore").copy()
-        df_to_save.update(edited_co[cift_sutunlar_sirali])
+        max_hatalar = []
+        tol_uyari_say = 0
+        df_to_save = df_kayit.drop(columns=ort_col_names + ["Tolerans Durumu"], errors="ignore").copy()
+        df_to_save["Sınava Girdi"] = edited_co["Sınava Girdi"].apply(_is_girdi).values
+        for c in cift_sutunlar_sirali:
+            df_to_save[c] = edited_co[c].values
 
         for col in current_tos_cols:
             df_to_save[col] = pd.to_numeric(
@@ -834,23 +933,18 @@ def render_cift_okuma_girisi():
                     val = df_to_save.at[idx, col]
                     m_puan = max_puan_sozlugu[col]
                     if val > m_puan:
-                        hatalar.append(f"**{row.get('Ogrenci_No', '')} ({row.get('Ad_Soyad', '')})**: '{col}' notu ({val}), max ({m_puan:g}) aşıyor!")
+                        max_hatalar.append(f"**{row.get('Ogrenci_No', '')} ({row.get('Ad_Soyad', '')})**: '{col}' notu ({val:g}), max ({m_puan:g}) aşıyor!")
 
                 for _, col1, col2, col3 in cift_ort_etiketler:
                     v1 = df_to_save.at[idx, col1]
                     v2 = df_to_save.at[idx, col2]
-                    has_v1 = _has_entry(edited_co.at[idx, col1]) and v1 > 0
-                    has_v2 = _has_entry(edited_co.at[idx, col2]) and v2 > 0
-                    has_v3 = bool(col3) and _has_entry(edited_co.at[idx, col3]) and df_to_save.at[idx, col3] > 0
+                    has_v1 = _is_score_entered(edited_co.at[idx, col1], v1)
+                    has_v2 = _is_score_entered(edited_co.at[idx, col2], v2)
+                    v3 = df_to_save.at[idx, col3] if col3 else 0.0
+                    has_v3 = bool(col3) and _is_score_entered(edited_co.at[idx, col3], v3)
 
-                    if has_v1 and has_v2 and abs(v1 - v2) > tolerans:
-                        if col3 is not None and not has_v3:
-                            hatalar.append(
-                                f"**{row.get('Ogrenci_No', '')} ({row.get('Ad_Soyad', '')})**: "
-                                f"{col1.split('-')[0].strip()} okumalar arası fark ({abs(v1 - v2):g}), {tolerans} puanlık toleransı aşıyor! 3. Okuma girilmelidir."
-                            )
-                        elif has_v3:
-                            v3 = df_to_save.at[idx, col3]
+                    if has_v1 and has_v2 and round(abs(v1 - v2), 2) > tolerans:
+                        if has_v3:
                             d1, d2 = abs(v3 - v1), abs(v3 - v2)
                             if d1 < d2:
                                 ogrenci_toplam += (v3 + v1) / 2.0
@@ -859,6 +953,7 @@ def render_cift_okuma_girisi():
                             else:
                                 ogrenci_toplam += (v3 + max(v1, v2)) / 2.0
                         else:
+                            tol_uyari_say += 1
                             ogrenci_toplam += (v1 + v2) / 2.0
                     elif has_v1 and has_v2:
                         ogrenci_toplam += (v1 + v2) / 2.0
@@ -876,9 +971,9 @@ def render_cift_okuma_girisi():
                     df_to_save.at[idx, col] = 0.0
                 df_to_save.at[idx, "Sınav Notu"] = 0.0
 
-        if hatalar:
-            st.error("🛑 KAYIT DURDURULDU: TOLERANS VEYA MAX PUAN KURALI İHLAL EDİLDİ!")
-            for h in hatalar:
+        if max_hatalar:
+            st.error("🛑 KAYIT DURDURULDU: MAX PUAN SINIRI AŞILDI!")
+            for h in max_hatalar:
                 st.warning(h)
         else:
             cur.execute(
@@ -890,7 +985,11 @@ def render_cift_okuma_girisi():
                 (sec_sinav, sec_sube, df_to_save.to_json(orient="records")),
             )
             conn.commit()
-            st.session_state["cift_okuma_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({sec_sube} — {sec_sinav} Speaking/Writing notları güncellendi)"
+            if tol_uyari_say > 0:
+                st.session_state["cift_okuma_mesaj"] = f"💾 Notlar kaydedildi; ancak {tol_uyari_say} kayıtta ±{tolerans} tolerans farkı aşıldı! Aşağıdaki kırmızı uyarı listesini kontrol edin."
+                st.session_state["cift_okuma_tol_toast"] = f"⚠️ {tol_uyari_say} kayıtta tolerans farkı aşıldı — 3. Okuma gerekli!"
+            else:
+                st.session_state["cift_okuma_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({sec_sube} — {sec_sinav} Speaking/Writing notları güncellendi)"
             cur.close(); conn.close()
             st.rerun()
 
