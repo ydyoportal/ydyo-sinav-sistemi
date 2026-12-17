@@ -29,6 +29,7 @@ TOS_SUTUNLAR = [
 ]
 
 
+@st.cache_data
 def _olustur_ornek_tos_excel(ana_bolumler):
     wb = Workbook()
     ws = wb.active
@@ -112,8 +113,7 @@ def _olustur_ornek_tos_excel(ana_bolumler):
 
     buf = io.BytesIO()
     wb.save(buf)
-    buf.seek(0)
-    return buf
+    return buf.getvalue()
 
 
 def _parse_tos_excel(raw_bytes, ana_bolumler):
@@ -504,8 +504,68 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
     .analytics-sub-title {{ font-family: 'DM Sans', sans-serif; font-size: 14px; font-weight: 700; color: var(--heading-col) !important; margin: 14px 0 8px 0; border-left: 3px solid #E84C0F; padding-left: 8px; }}
 
     /* Modül Arşiv Rozetleri */
+    [data-testid="stMain"] span.mod-pill-active,
+    .main span.mod-pill-active,
     .mod-pill-active {{ display: inline-block; background: #DCFCE7; color: #166534 !important; border: 1px solid #86EFAC; padding: 3px 10px; border-radius: 14px; font-size: 12px; font-weight: 700; }}
+    [data-testid="stMain"] span.mod-pill-archived,
+    .main span.mod-pill-archived,
     .mod-pill-archived {{ display: inline-block; background: #E2E8F0; color: #334155 !important; border: 1px solid #94A3B8; padding: 3px 10px; border-radius: 14px; font-size: 12px; font-weight: 700; }}
+
+    /* Yatay Pill Navigasyon (Açık & Koyu Tema Yüksek Kontrast) */
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"],
+    .main div[data-testid="stRadio"] > div[role="radiogroup"] {{
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        background: var(--card-bg);
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid var(--border-col);
+        box-shadow: 0 2px 6px rgba(26, 54, 93, 0.05);
+        margin-bottom: 10px;
+    }}
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] label,
+    .main div[data-testid="stRadio"] > div[role="radiogroup"] label {{
+        background: var(--pill-bg) !important;
+        border: 1px solid var(--border-col) !important;
+        border-radius: 8px !important;
+        padding: 7px 14px !important;
+        margin: 0 !important;
+        cursor: pointer;
+        transition: all 0.18s ease;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--text-main) !important;
+    }}
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] label [data-testid="stMarkdownContainer"] p,
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] label *,
+    .main div[data-testid="stRadio"] > div[role="radiogroup"] label * {{
+        color: var(--text-main) !important;
+        font-weight: 600 !important;
+    }}
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] label:hover,
+    .main div[data-testid="stRadio"] > div[role="radiogroup"] label:hover {{
+        border-color: #E84C0F !important;
+        background: var(--pill-hover) !important;
+    }}
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked),
+    .main div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) {{
+        background: #1A365D !important;
+        border-color: #E84C0F !important;
+        box-shadow: 0 2px 6px rgba(26, 54, 93, 0.22);
+    }}
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) [data-testid="stMarkdownContainer"],
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) [data-testid="stMarkdownContainer"] p,
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) [data-testid="stMarkdownContainer"] span,
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) *,
+    .main div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) * {{
+        color: #FFFFFF !important;
+        font-weight: 600 !important;
+    }}
+    [data-testid="stMain"] div[data-testid="stRadio"] > div[role="radiogroup"] label > div:first-child,
+    .main div[data-testid="stRadio"] > div[role="radiogroup"] label > div:first-child {{
+        display: none !important;
+    }}
 
     .sidebar-profile {{ background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }}
     .sidebar-role-badge {{ display: inline-block; background: #E84C0F; color: #FFFFFF !important; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 12px; margin-top: 5px; }}
@@ -517,18 +577,6 @@ if "dark_mode" not in st.session_state:
 
 kurumsal_tema_uygula(st.session_state.get("dark_mode", False))
 check_and_update_schema()
-
-if not st.session_state.get("_danisman_schema_ok"):
-    try:
-        _c_mig = get_db_connection()
-        _cur_mig = _c_mig.cursor()
-        _cur_mig.execute("ALTER TABLE hoca_atamalari ADD COLUMN IF NOT EXISTS sinif_danismani BOOLEAN DEFAULT FALSE;")
-        _c_mig.commit()
-        _cur_mig.close()
-        _c_mig.close()
-        st.session_state["_danisman_schema_ok"] = True
-    except Exception:
-        pass
 
 if 'giris_basarili' not in st.session_state:
     st.session_state.update({'giris_basarili': False, 'kullanici_adi': "", 'rol': "", 'isim': ""})
@@ -546,6 +594,7 @@ def giris_yap(k_adi, sifre):
         st.error("Kullanıcı adı veya şifre hatalı!")
 
 def cikis_yap():
+    st.session_state.pop("aktif_ana_sekme", None)
     st.session_state.update({'giris_basarili': False, 'kullanici_adi': "", 'rol': "", 'isim': ""})
     st.rerun()
 
@@ -619,15 +668,36 @@ else:
         """, unsafe_allow_html=True)
 
         if st.session_state['rol'] == "Admin":
-            tabs = st.tabs(["📝 Sınav Tanımla", "🎙️ Speaking & Writing Girişi", "🔒 Sınav & Veri Yönetimi", "📋 Öğrenci & Atamalar", "👥 Kullanıcılar", "📊 Analitik Raporlar"])
-            tab_sinav, tab_cift_okuma, tab_yonetim, tab_atamalar, tab_kullanici, tab_rapor = tabs[0], tabs[1], tabs[2], tabs[3], tabs[4], tabs[5]
+            sekme_secenekleri = [
+                "📝 Sınav Tanımla",
+                "🎙️ Speaking & Writing Girişi",
+                "🔒 Sınav & Veri Yönetimi",
+                "📋 Öğrenci & Atamalar",
+                "👥 Kullanıcılar",
+                "📊 Analitik Raporlar",
+            ]
         else:
-            tabs = st.tabs(["📝 Sınav Tanımla", "🎙️ Speaking & Writing Girişi", "🔒 Sınav & Veri Yönetimi", "📊 Analitik Raporlar"])
-            tab_sinav, tab_cift_okuma, tab_yonetim, tab_rapor = tabs[0], tabs[1], tabs[2], tabs[3]
+            sekme_secenekleri = [
+                "📝 Sınav Tanımla",
+                "🎙️ Speaking & Writing Girişi",
+                "🔒 Sınav & Veri Yönetimi",
+                "📊 Analitik Raporlar",
+            ]
+
+        if st.session_state.get("aktif_ana_sekme") not in sekme_secenekleri:
+            st.session_state["aktif_ana_sekme"] = sekme_secenekleri[0]
+
+        aktif_sekme = st.radio(
+            "Ana Navigasyon",
+            sekme_secenekleri,
+            horizontal=True,
+            label_visibility="collapsed",
+            key="aktif_ana_sekme",
+        )
 
         ANA_BOLUMLER = ["Listening I", "Listening II", "Reading I", "Reading II", "Grammar", "Functional Language", "Use of English", "Vocabulary", "Speaking", "Speaking 1st", "Speaking 2nd", "Speaking 3rd", "Writing", "Writing (1. Okuma)", "Writing (2. Okuma)", "Writing (3. Okuma)"]
 
-        with tab_sinav:
+        if aktif_sekme == "📝 Sınav Tanımla":
             st.subheader("Standart Sınav Kodu Oluşturucu")
             c1, c2, c3, c4 = st.columns(4)
             with c1: secilen_modul = st.selectbox("Modül", ["M1", "M2", "M3", "M4", "YazOkulu"])
@@ -647,7 +717,7 @@ else:
                 st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
                 st.download_button(
                     "📄 Örnek ToS Şablonu İndir (.xlsx)",
-                    data=_olustur_ornek_tos_excel(ANA_BOLUMLER),
+                    data=_olustur_ornek_tos_excel(tuple(ANA_BOLUMLER)),
                     file_name="KTO_YDY_Ornek_ToS_Sablonu.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     use_container_width=True,
@@ -758,10 +828,10 @@ else:
                         st.success(f"{sinav_kodu} ({kitapcik_turu}) başarıyla oluşturuldu! ({len(tos_data)} bölüm)")
                     cur.close(); conn.close()
 
-        with tab_cift_okuma:
+        elif aktif_sekme == "🎙️ Speaking & Writing Girişi":
             render_cift_okuma_girisi()
 
-        with tab_yonetim:
+        elif aktif_sekme == "🔒 Sınav & Veri Yönetimi":
             conn = get_db_connection()
             df_sinav_durum = pd.read_sql_query("SELECT sinav_kodu, kilitli FROM sinavlar ORDER BY sinav_kodu", conn)
 
@@ -846,10 +916,10 @@ else:
                     with col_kilit2:
                         if mevcut_durum and st.button("🔓 Sınav Kilidini Aç"):
                             conn.cursor().execute("UPDATE sinavlar SET kilitli=FALSE WHERE sinav_kodu=%s", (islem_yapilacak_sinav,))
-                            conn.commit(); st.rerun()
+                            conn.commit(); conn.close(); st.rerun()
                         elif not mevcut_durum and st.button("🔒 Sınavı Kilitle", type="primary"):
                             conn.cursor().execute("UPDATE sinavlar SET kilitli=TRUE WHERE sinav_kodu=%s", (islem_yapilacak_sinav,))
-                            conn.commit(); st.rerun()
+                            conn.commit(); conn.close(); st.rerun()
                 st.divider()
 
                 st.markdown("### ✏️ Sınav Düzenle (Ayarlar ve ToS)")
@@ -910,6 +980,7 @@ else:
                             if sifre_dogrula(silme_sifre, admin_hash):
                                 cur.execute("DELETE FROM sinavlar WHERE sinav_kodu=%s", (silinecek_sinav,))
                                 conn.commit()
+                                conn.close()
                                 st.success(f"{silinecek_sinav} sınavı ve tüm verileri sistemden kalıcı olarak silindi!")
                                 st.rerun()
                             else:
@@ -923,293 +994,301 @@ else:
                 st.download_button(label="📦 Tüm Veritabanını Excel Olarak İndir", data=get_db_backup_excel(), file_name="YDYO_Tam_Sistem_Yedegi.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary")
             conn.close()
 
-        if st.session_state['rol'] == "Admin":
-            with tab_kullanici:
-                st.subheader("👥 Kullanıcı Yönetimi")
-                if st.session_state.get("kullanici_islem_mesaj"):
-                    _k_msg = st.session_state.pop("kullanici_islem_mesaj")
-                    st.success(_k_msg)
-                    st.toast(_k_msg, icon="✅")
+        elif aktif_sekme == "👥 Kullanıcılar" and st.session_state['rol'] == "Admin":
+            st.subheader("👥 Kullanıcı Yönetimi")
+            if st.session_state.get("kullanici_islem_mesaj"):
+                _k_msg = st.session_state.pop("kullanici_islem_mesaj")
+                st.success(_k_msg)
+                st.toast(_k_msg, icon="✅")
 
-                conn = get_db_connection()
-                df_kullanicilar = pd.read_sql_query("SELECT kullanici_adi, rol, isim, COALESCE(kapsam_uzmani, FALSE) AS kapsam_uzmani FROM kullanicilar ORDER BY isim", conn)
+            conn = get_db_connection()
+            df_kullanicilar = pd.read_sql_query("SELECT kullanici_adi, rol, isim, COALESCE(kapsam_uzmani, FALSE) AS kapsam_uzmani FROM kullanicilar ORDER BY isim", conn)
 
-                with st.expander("➕ Yeni Kullanıcı Ekle", expanded=False):
-                    with st.form("yeni_kullanici_formu", clear_on_submit=True):
-                        c_k1, c_k2 = st.columns(2)
-                        with c_k1:
-                            yeni_k_adi = st.text_input("Kullanıcı Adı (ID)", key="new_id")
-                            yeni_sifre = st.text_input("Şifre", type="password", key="new_pw")
-                        with c_k2:
-                            yeni_rol = st.selectbox("Rol", ["Öğretim Elemanı", "Testing", "Admin"], key="new_role")
-                            yeni_isim = st.text_input("İsim (Örn: Dr. Ahmet)", key="new_name")
-                        yeni_uzman = st.checkbox("🛡️ Kapsam Geçerliği Uzmanı (Bağımsız Değerlendirici)", value=False, key="new_uzman")
-                        if st.form_submit_button("💾 Yeni Kullanıcıyı Kaydet", type="primary"):
-                            if yeni_k_adi and yeni_sifre and yeni_isim:
-                                cur = conn.cursor()
-                                cur.execute("SELECT kullanici_adi FROM kullanicilar WHERE kullanici_adi=%s", (yeni_k_adi,))
-                                if cur.fetchone():
-                                    st.error("Bu ID zaten mevcut!")
-                                else:
-                                    cur.execute("INSERT INTO kullanicilar (kullanici_adi, sifre, rol, isim, kapsam_uzmani) VALUES (%s, %s, %s, %s, %s)", (yeni_k_adi, hash_sifre(yeni_sifre), yeni_rol, yeni_isim, yeni_uzman))
-                                    conn.commit()
-                                    st.session_state["kullanici_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({yeni_isim} eklendi)"
-                                    st.rerun()
+            with st.expander("➕ Yeni Kullanıcı Ekle", expanded=False):
+                with st.form("yeni_kullanici_formu", clear_on_submit=True):
+                    c_k1, c_k2 = st.columns(2)
+                    with c_k1:
+                        yeni_k_adi = st.text_input("Kullanıcı Adı (ID)", key="new_id")
+                        yeni_sifre = st.text_input("Şifre", type="password", key="new_pw")
+                    with c_k2:
+                        yeni_rol = st.selectbox("Rol", ["Öğretim Elemanı", "Testing", "Admin"], key="new_role")
+                        yeni_isim = st.text_input("İsim (Örn: Dr. Ahmet)", key="new_name")
+                    yeni_uzman = st.checkbox("🛡️ Kapsam Geçerliği Uzmanı (Bağımsız Değerlendirici)", value=False, key="new_uzman")
+                    if st.form_submit_button("💾 Yeni Kullanıcıyı Kaydet", type="primary"):
+                        if yeni_k_adi and yeni_sifre and yeni_isim:
+                            cur = conn.cursor()
+                            cur.execute("SELECT kullanici_adi FROM kullanicilar WHERE kullanici_adi=%s", (yeni_k_adi,))
+                            if cur.fetchone():
+                                st.error("Bu ID zaten mevcut!")
                             else:
-                                st.warning("Tüm alanları doldurunuz.")
-
-                with st.expander("✏️ Mevcut Kullanıcıyı Düzenle", expanded=True):
-                    if not df_kullanicilar.empty:
-                        duzenlenecek_kullanici = st.selectbox(
-                            "Düzenlenecek Kullanıcı",
-                            df_kullanicilar['kullanici_adi'].tolist(),
-                            format_func=lambda x: f"{df_kullanicilar.loc[df_kullanicilar['kullanici_adi'] == x, 'isim'].iloc[0]} ({x})",
-                            key="sec_duzenlenecek_kullanici",
-                        )
-                        mevcut_bilgi = df_kullanicilar[df_kullanicilar['kullanici_adi'] == duzenlenecek_kullanici].iloc[0]
-
-                        with st.form(f"edit_user_form_{duzenlenecek_kullanici}"):
-                            c_e1, c_e2 = st.columns(2)
-                            with c_e1:
-                                edit_id = st.text_input("Kullanıcı Adı (ID)", value=mevcut_bilgi['kullanici_adi'], key=f"e_id_{duzenlenecek_kullanici}")
-                                edit_pw = st.text_input("Yeni Şifre (Değişmeyecekse BOŞ Bırakın)", type="password", key=f"e_pw_{duzenlenecek_kullanici}")
-                            with c_e2:
-                                roller = ["Öğretim Elemanı", "Testing", "Admin"]
-                                edit_rol = st.selectbox("Rol", roller, index=roller.index(mevcut_bilgi['rol']) if mevcut_bilgi['rol'] in roller else 0, key=f"e_rol_{duzenlenecek_kullanici}")
-                                edit_isim = st.text_input("İsim", value=mevcut_bilgi['isim'], key=f"e_isim_{duzenlenecek_kullanici}")
-                            edit_uzman = st.checkbox("🛡️ Kapsam Geçerliği Uzmanı (Bağımsız Değerlendirici)", value=bool(mevcut_bilgi.get('kapsam_uzmani', False)), key=f"e_uzman_{duzenlenecek_kullanici}")
-
-                            if st.form_submit_button("💾 Bilgileri Güncelle", type="primary"):
-                                cur = conn.cursor()
-                                if edit_id != duzenlenecek_kullanici:
-                                    cur.execute("SELECT kullanici_adi FROM kullanicilar WHERE kullanici_adi=%s", (edit_id,))
-                                    if cur.fetchone():
-                                        st.error("Bu ID zaten kullanımda!")
-                                        st.stop()
-                                    cur.execute("UPDATE hoca_atamalari SET kullanici_adi=%s WHERE kullanici_adi=%s", (edit_id, duzenlenecek_kullanici))
-                                    cur.execute("UPDATE kullanicilar SET kullanici_adi=%s, rol=%s, isim=%s, kapsam_uzmani=%s WHERE kullanici_adi=%s", (edit_id, edit_rol, edit_isim, edit_uzman, duzenlenecek_kullanici))
-                                else:
-                                    cur.execute("UPDATE kullanicilar SET rol=%s, isim=%s, kapsam_uzmani=%s WHERE kullanici_adi=%s", (edit_rol, edit_isim, edit_uzman, duzenlenecek_kullanici))
-                                if edit_pw:
-                                    cur.execute("UPDATE kullanicilar SET sifre=%s WHERE kullanici_adi=%s", (hash_sifre(edit_pw), edit_id))
+                                cur.execute("INSERT INTO kullanicilar (kullanici_adi, sifre, rol, isim, kapsam_uzmani) VALUES (%s, %s, %s, %s, %s)", (yeni_k_adi, hash_sifre(yeni_sifre), yeni_rol, yeni_isim, yeni_uzman))
                                 conn.commit()
-                                st.session_state["kullanici_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({edit_isim})"
+                                conn.close()
+                                st.cache_data.clear()
+                                st.session_state["kullanici_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({yeni_isim} eklendi)"
                                 st.rerun()
+                        else:
+                            st.warning("Tüm alanları doldurunuz.")
 
-                st.markdown("**Sistemdeki Kullanıcılar**")
-                st.dataframe(df_kullanicilar, use_container_width=True, hide_index=True)
-                sil_k_adi = st.selectbox("Silinecek Kullanıcı", df_kullanicilar['kullanici_adi'].tolist() if not df_kullanicilar.empty else [])
-                if st.button("Kullanıcıyı Sil") and sil_k_adi:
-                    if sil_k_adi == st.session_state['kullanici_adi']:
-                        st.error("Kendinizi silemezsiniz!")
-                    else:
-                        conn.cursor().execute("DELETE FROM kullanicilar WHERE kullanici_adi=%s", (sil_k_adi,))
-                        conn.commit()
-                        st.session_state["kullanici_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({sil_k_adi} silindi)"
-                        st.rerun()
-                conn.close()
+            with st.expander("✏️ Mevcut Kullanıcıyı Düzenle", expanded=True):
+                if not df_kullanicilar.empty:
+                    duzenlenecek_kullanici = st.selectbox(
+                        "Düzenlenecek Kullanıcı",
+                        df_kullanicilar['kullanici_adi'].tolist(),
+                        format_func=lambda x: f"{df_kullanicilar.loc[df_kullanicilar['kullanici_adi'] == x, 'isim'].iloc[0]} ({x})",
+                        key="sec_duzenlenecek_kullanici",
+                    )
+                    mevcut_bilgi = df_kullanicilar[df_kullanicilar['kullanici_adi'] == duzenlenecek_kullanici].iloc[0]
 
-            with tab_atamalar:
-                if st.session_state.get("atama_islem_mesaj"):
-                    _a_msg = st.session_state.pop("atama_islem_mesaj")
-                    st.success(_a_msg)
-                    st.toast(_a_msg, icon="✅")
+                    with st.form(f"edit_user_form_{duzenlenecek_kullanici}"):
+                        c_e1, c_e2 = st.columns(2)
+                        with c_e1:
+                            edit_id = st.text_input("Kullanıcı Adı (ID)", value=mevcut_bilgi['kullanici_adi'], key=f"e_id_{duzenlenecek_kullanici}")
+                            edit_pw = st.text_input("Yeni Şifre (Değişmeyecekse BOŞ Bırakın)", type="password", key=f"e_pw_{duzenlenecek_kullanici}")
+                        with c_e2:
+                            roller = ["Öğretim Elemanı", "Testing", "Admin"]
+                            edit_rol = st.selectbox("Rol", roller, index=roller.index(mevcut_bilgi['rol']) if mevcut_bilgi['rol'] in roller else 0, key=f"e_rol_{duzenlenecek_kullanici}")
+                            edit_isim = st.text_input("İsim", value=mevcut_bilgi['isim'], key=f"e_isim_{duzenlenecek_kullanici}")
+                        edit_uzman = st.checkbox("🛡️ Kapsam Geçerliği Uzmanı (Bağımsız Değerlendirici)", value=bool(mevcut_bilgi.get('kapsam_uzmani', False)), key=f"e_uzman_{duzenlenecek_kullanici}")
 
-                conn = get_db_connection()
-                arsivli_moduller = get_arsivli_moduller(conn)
-                st.markdown("### 🏫 Toplu Sınıf - Hoca Atama Merkezi")
-                st.caption("Modülü seçtiğinizde öğrenci kütüğündeki tüm şubeler otomatik listelenir. Her şubeye birden fazla hoca seçip tek seferde kaydedebilirsiniz.")
-
-                df_hocalar = pd.read_sql_query("SELECT kullanici_adi, isim FROM kullanicilar WHERE rol != 'Admin' ORDER BY isim", conn)
-                hoca_dict = dict(zip(df_hocalar.kullanici_adi, df_hocalar.isim)) if not df_hocalar.empty else {}
-                hoca_listesi = list(hoca_dict.keys())
-
-                c_mod_sel, c_ek_sube = st.columns([1, 2])
-                with c_mod_sel:
-                    atama_modulu = st.selectbox("Atama Yapılacak Modül", ["M1", "M2", "M3", "M4", "YazOkulu", "PF"], index=1, key="toplu_atama_modul")
-                with c_ek_sube:
-                    ekstra_subeler_raw = st.text_input("Listede olmayan şube ekle (İsteğe bağlı, virgülle ayırın: Örn: A1S5, B1S3)", key="ekstra_sube_input")
-
-                cur_a = conn.cursor()
-                cur_a.execute("SELECT DISTINCT sube FROM ogrenciler WHERE modul=%s AND sube IS NOT NULL AND TRIM(sube) != ''", (atama_modulu,))
-                kutuk_subeleri = [r[0].upper().strip() for r in cur_a.fetchall()]
-                cur_a.execute("SELECT sube, kullanici_adi, COALESCE(sinif_danismani, FALSE) FROM hoca_atamalari WHERE modul=%s", (atama_modulu,))
-                mevcut_mod_atamalari = cur_a.fetchall()
-                cur_a.close()
-
-                mevcut_sube_hoca = {}
-                mevcut_danisman_set = set()
-                for sb, ka, is_dan in mevcut_mod_atamalari:
-                    sb_clean = str(sb).upper().strip()
-                    mevcut_sube_hoca.setdefault(sb_clean, [])
-                    if ka in hoca_dict and ka not in mevcut_sube_hoca[sb_clean]:
-                        mevcut_sube_hoca[sb_clean].append(ka)
-                    if is_dan:
-                        mevcut_danisman_set.add((sb_clean, ka))
-
-                ekstra_subeler = [s.upper().strip() for s in ekstra_subeler_raw.split(",") if s.strip()] if ekstra_subeler_raw else []
-                tum_subeler = sorted(set(kutuk_subeleri + list(mevcut_sube_hoca.keys()) + ekstra_subeler))
-
-                if not hoca_listesi:
-                    st.warning("Sistemde atanabilecek öğretim elemanı bulunmuyor.")
-                elif not tum_subeler:
-                    st.info(f"**{atama_modulu}** modülünde henüz kayıtlı şube bulunamadı. Önce aşağıdan öğrenci kütüğünü yükleyebilir veya yukarıdaki kutudan şube adı ekleyebilirsiniz.")
-                else:
-                    with st.form(f"toplu_atama_form_{atama_modulu}"):
-                        secilen_atamalar = {}
-                        for sb in tum_subeler:
-                            c_s1, c_s2 = st.columns([1, 4])
-                            c_s1.markdown(f"<div style='padding-top:8px; font-weight:700; color:var(--heading-col, #1A365D);'>🔹 {sb}</div>", unsafe_allow_html=True)
-                            secilen_atamalar[sb] = c_s2.multiselect(
-                                f"{sb} Hocaları",
-                                options=hoca_listesi,
-                                default=mevcut_sube_hoca.get(sb, []),
-                                format_func=lambda x: hoca_dict.get(x, x),
-                                key=f"ms_ata_{atama_modulu}_{sb}",
-                                label_visibility="collapsed",
-                                placeholder="Hoca seçin (birden fazla seçilebilir)...",
-                            )
-
-                        if st.form_submit_button(f"💾 {atama_modulu} Modülü Tüm Atamalarını Tek Seferde Kaydet", type="primary", use_container_width=True):
-                            cur_save = conn.cursor()
-                            cur_save.execute("DELETE FROM hoca_atamalari WHERE modul=%s", (atama_modulu,))
-                            yeni_kayitlar = []
-                            for sb, hocalar in secilen_atamalar.items():
-                                for h_id in dict.fromkeys(hocalar):
-                                    yeni_kayitlar.append((atama_modulu, sb, h_id, (sb, h_id) in mevcut_danisman_set))
-                            if yeni_kayitlar:
-                                cur_save.executemany(
-                                    "INSERT INTO hoca_atamalari (modul, sube, kullanici_adi, sinif_danismani) VALUES (%s, %s, %s, %s)",
-                                    yeni_kayitlar,
-                                )
+                        if st.form_submit_button("💾 Bilgileri Güncelle", type="primary"):
+                            cur = conn.cursor()
+                            if edit_id != duzenlenecek_kullanici:
+                                cur.execute("SELECT kullanici_adi FROM kullanicilar WHERE kullanici_adi=%s", (edit_id,))
+                                if cur.fetchone():
+                                    conn.close()
+                                    st.error("Bu ID zaten kullanımda!")
+                                    st.stop()
+                                cur.execute("UPDATE hoca_atamalari SET kullanici_adi=%s WHERE kullanici_adi=%s", (edit_id, duzenlenecek_kullanici))
+                                cur.execute("UPDATE kullanicilar SET kullanici_adi=%s, rol=%s, isim=%s, kapsam_uzmani=%s WHERE kullanici_adi=%s", (edit_id, edit_rol, edit_isim, edit_uzman, duzenlenecek_kullanici))
+                            else:
+                                cur.execute("UPDATE kullanicilar SET rol=%s, isim=%s, kapsam_uzmani=%s WHERE kullanici_adi=%s", (edit_rol, edit_isim, edit_uzman, duzenlenecek_kullanici))
+                            if edit_pw:
+                                cur.execute("UPDATE kullanicilar SET sifre=%s WHERE kullanici_adi=%s", (hash_sifre(edit_pw), edit_id))
                             conn.commit()
-                            cur_save.close()
-                            st.session_state["atama_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({atama_modulu} modülü: {len(tum_subeler)} şubede {len(yeni_kayitlar)} hoca ataması)"
+                            conn.close()
+                            st.cache_data.clear()
+                            st.session_state["kullanici_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({edit_isim})"
                             st.rerun()
 
-                # ----------------------------------------------------
-                # SINIF DANIŞMANI ATAMA (NOT GİRİŞ YETKİSİ)
-                # ----------------------------------------------------
-                st.divider()
-                st.markdown("### 🎓 Sınıf Danışmanı Atama (Not Giriş Yetkisi)")
-                st.caption("Modül ve şube seçerek o şubeye atanmış hocalar arasından sınıf danışmanını işaretleyin. Yalnızca sınıf danışmanı not girişi yapabilir; diğer şube hocaları notları salt okunur olarak görüntüler.")
+            st.markdown("**Sistemdeki Kullanıcılar**")
+            st.dataframe(df_kullanicilar, use_container_width=True, hide_index=True)
+            sil_k_adi = st.selectbox("Silinecek Kullanıcı", df_kullanicilar['kullanici_adi'].tolist() if not df_kullanicilar.empty else [])
+            if st.button("Kullanıcıyı Sil") and sil_k_adi:
+                if sil_k_adi == st.session_state['kullanici_adi']:
+                    st.error("Kendinizi silemezsiniz!")
+                else:
+                    conn.cursor().execute("DELETE FROM kullanicilar WHERE kullanici_adi=%s", (sil_k_adi,))
+                    conn.commit()
+                    conn.close()
+                    st.cache_data.clear()
+                    st.session_state["kullanici_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({sil_k_adi} silindi)"
+                    st.rerun()
+            conn.close()
 
-                with st.container(border=True):
-                    cd1, cd2 = st.columns([1, 1.5])
-                    with cd1:
-                        dan_modul = st.selectbox(
-                            "1. Modül",
-                            ["M1", "M2", "M3", "M4", "YazOkulu", "PF"],
-                            index=1,
-                            key="danisman_modul_sec",
+        elif aktif_sekme == "📋 Öğrenci & Atamalar" and st.session_state['rol'] == "Admin":
+            if st.session_state.get("atama_islem_mesaj"):
+                _a_msg = st.session_state.pop("atama_islem_mesaj")
+                st.success(_a_msg)
+                st.toast(_a_msg, icon="✅")
+
+            conn = get_db_connection()
+            arsivli_moduller = get_arsivli_moduller(conn)
+            st.markdown("### 🏫 Toplu Sınıf - Hoca Atama Merkezi")
+            st.caption("Modülü seçtiğinizde öğrenci kütüğündeki tüm şubeler otomatik listelenir. Her şubeye birden fazla hoca seçip tek seferde kaydedebilirsiniz.")
+
+            df_hocalar = pd.read_sql_query("SELECT kullanici_adi, isim FROM kullanicilar WHERE rol != 'Admin' ORDER BY isim", conn)
+            hoca_dict = dict(zip(df_hocalar.kullanici_adi, df_hocalar.isim)) if not df_hocalar.empty else {}
+            hoca_listesi = list(hoca_dict.keys())
+
+            c_mod_sel, c_ek_sube = st.columns([1, 2])
+            with c_mod_sel:
+                atama_modulu = st.selectbox("Atama Yapılacak Modül", ["M1", "M2", "M3", "M4", "YazOkulu", "PF"], index=1, key="toplu_atama_modul")
+            with c_ek_sube:
+                ekstra_subeler_raw = st.text_input("Listede olmayan şube ekle (İsteğe bağlı, virgülle ayırın: Örn: A1S5, B1S3)", key="ekstra_sube_input")
+
+            cur_a = conn.cursor()
+            cur_a.execute("SELECT DISTINCT sube FROM ogrenciler WHERE modul=%s AND sube IS NOT NULL AND TRIM(sube) != ''", (atama_modulu,))
+            kutuk_subeleri = [r[0].upper().strip() for r in cur_a.fetchall()]
+            cur_a.execute("SELECT sube, kullanici_adi, COALESCE(sinif_danismani, FALSE) FROM hoca_atamalari WHERE modul=%s", (atama_modulu,))
+            mevcut_mod_atamalari = cur_a.fetchall()
+            cur_a.close()
+
+            mevcut_sube_hoca = {}
+            mevcut_danisman_set = set()
+            for sb, ka, is_dan in mevcut_mod_atamalari:
+                sb_clean = str(sb).upper().strip()
+                mevcut_sube_hoca.setdefault(sb_clean, [])
+                if ka in hoca_dict and ka not in mevcut_sube_hoca[sb_clean]:
+                    mevcut_sube_hoca[sb_clean].append(ka)
+                if is_dan:
+                    mevcut_danisman_set.add((sb_clean, ka))
+
+            ekstra_subeler = [s.upper().strip() for s in ekstra_subeler_raw.split(",") if s.strip()] if ekstra_subeler_raw else []
+            tum_subeler = sorted(set(kutuk_subeleri + list(mevcut_sube_hoca.keys()) + ekstra_subeler))
+
+            if not hoca_listesi:
+                st.warning("Sistemde atanabilecek öğretim elemanı bulunmuyor.")
+            elif not tum_subeler:
+                st.info(f"**{atama_modulu}** modülünde henüz kayıtlı şube bulunamadı. Önce aşağıdan öğrenci kütüğünü yükleyebilir veya yukarıdaki kutudan şube adı ekleyebilirsiniz.")
+            else:
+                with st.form(f"toplu_atama_form_{atama_modulu}"):
+                    secilen_atamalar = {}
+                    for sb in tum_subeler:
+                        c_s1, c_s2 = st.columns([1, 4])
+                        c_s1.markdown(f"<div style='padding-top:8px; font-weight:700; color:var(--heading-col, #1A365D);'>🔹 {sb}</div>", unsafe_allow_html=True)
+                        secilen_atamalar[sb] = c_s2.multiselect(
+                            f"{sb} Hocaları",
+                            options=hoca_listesi,
+                            default=mevcut_sube_hoca.get(sb, []),
+                            format_func=lambda x: hoca_dict.get(x, x),
+                            key=f"ms_ata_{atama_modulu}_{sb}",
+                            label_visibility="collapsed",
+                            placeholder="Hoca seçin (birden fazla seçilebilir)...",
                         )
 
-                    cur_d = conn.cursor()
-                    cur_d.execute(
-                        """
-                        SELECT h.sube, h.kullanici_adi, COALESCE(k.isim, h.kullanici_adi) AS isim,
-                               BOOL_OR(COALESCE(h.sinif_danismani, FALSE)) AS sinif_danismani
-                        FROM hoca_atamalari h
-                        LEFT JOIN kullanicilar k ON h.kullanici_adi = k.kullanici_adi
-                        WHERE h.modul=%s
-                        GROUP BY h.sube, h.kullanici_adi, k.isim
-                        ORDER BY h.sube, isim
-                        """,
-                        (dan_modul,),
+                    if st.form_submit_button(f"💾 {atama_modulu} Modülü Tüm Atamalarını Tek Seferde Kaydet", type="primary", use_container_width=True):
+                        cur_save = conn.cursor()
+                        cur_save.execute("DELETE FROM hoca_atamalari WHERE modul=%s", (atama_modulu,))
+                        yeni_kayitlar = []
+                        for sb, hocalar in secilen_atamalar.items():
+                            for h_id in dict.fromkeys(hocalar):
+                                yeni_kayitlar.append((atama_modulu, sb, h_id, (sb, h_id) in mevcut_danisman_set))
+                        if yeni_kayitlar:
+                            cur_save.executemany(
+                                "INSERT INTO hoca_atamalari (modul, sube, kullanici_adi, sinif_danismani) VALUES (%s, %s, %s, %s)",
+                                yeni_kayitlar,
+                            )
+                        conn.commit()
+                        cur_save.close()
+                        conn.close()
+                        st.session_state["atama_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({atama_modulu} modülü: {len(tum_subeler)} şubede {len(yeni_kayitlar)} hoca ataması)"
+                        st.rerun()
+
+            # ----------------------------------------------------
+            # SINIF DANIŞMANI ATAMA (NOT GİRİŞ YETKİSİ)
+            # ----------------------------------------------------
+            st.divider()
+            st.markdown("### 🎓 Sınıf Danışmanı Atama (Not Giriş Yetkisi)")
+            st.caption("Modül ve şube seçerek o şubeye atanmış hocalar arasından sınıf danışmanını işaretleyin. Yalnızca sınıf danışmanı not girişi yapabilir; diğer şube hocaları notları salt okunur olarak görüntüler.")
+
+            with st.container(border=True):
+                cd1, cd2 = st.columns([1, 1.5])
+                with cd1:
+                    dan_modul = st.selectbox(
+                        "1. Modül",
+                        ["M1", "M2", "M3", "M4", "YazOkulu", "PF"],
+                        index=1,
+                        key="danisman_modul_sec",
                     )
-                    dan_rows = cur_d.fetchall()
-                    cur_d.close()
 
-                    dan_sube_map = {}
-                    for sb, ka, ism, is_d in dan_rows:
-                        sb_c = str(sb).upper().strip()
-                        dan_sube_map.setdefault(sb_c, []).append((ka, ism, bool(is_d)))
-
-                    dan_subeler = sorted(dan_sube_map.keys())
-                    if not dan_subeler:
-                        st.info(f"**{dan_modul}** modülünde henüz hoca atanmış şube bulunmuyor. Önce yukarıdan şubelere hoca atayın.")
-                    else:
-                        with cd2:
-                            dan_sube = st.selectbox("2. Şube", dan_subeler, key="danisman_sube_sec")
-
-                        sube_hocalari = dan_sube_map.get(dan_sube, [])
-                        with st.form(f"danisman_form_{dan_modul}_{dan_sube}"):
-                            st.markdown(f"**{dan_modul} — {dan_sube} Şubesine Atanmış Hocalar:**")
-                            danisman_secimleri = {}
-                            for ka, ism, is_d in sube_hocalari:
-                                danisman_secimleri[ka] = st.checkbox(
-                                    f"🎓 {ism} ({ka}) — Sınıf Danışmanı (Not Giriş Yetkili)",
-                                    value=is_d,
-                                    key=f"chk_dan_{dan_modul}_{dan_sube}_{ka}",
-                                )
-
-                            if st.form_submit_button("💾 Sınıf Danışmanını Kaydet", type="primary"):
-                                cur_ds = conn.cursor()
-                                for ka, secili_mi in danisman_secimleri.items():
-                                    cur_ds.execute(
-                                        "UPDATE hoca_atamalari SET sinif_danismani=%s WHERE modul=%s AND UPPER(TRIM(sube))=%s AND kullanici_adi=%s",
-                                        (bool(secili_mi), dan_modul, dan_sube, ka),
-                                    )
-                                conn.commit()
-                                cur_ds.close()
-                                secilen_isimler = [ism for ka, ism, _ in sube_hocalari if danisman_secimleri.get(ka)]
-                                ozet_txt = ", ".join(secilen_isimler) if secilen_isimler else "Danışman kaldırıldı"
-                                st.session_state["atama_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({dan_modul} - {dan_sube} Sınıf Danışmanı: {ozet_txt})"
-                                st.rerun()
-
-                        with st.expander(f"📋 {dan_modul} Modülü Sınıf Danışmanı Özeti ({len(dan_subeler)} Şube)", expanded=False):
-                            ozet_satirlar = []
-                            for sb in dan_subeler:
-                                h_list = dan_sube_map[sb]
-                                tum_h_str = ", ".join(ism for _, ism, _ in h_list)
-                                dan_list = [ism for _, ism, is_d in h_list if is_d]
-                                dan_str = ", ".join(dan_list) if dan_list else "⚠️ Atanmadı"
-                                ozet_satirlar.append({
-                                    "Şube": sb,
-                                    "Sınıf Danışmanı (Not Giriş Yetkili)": dan_str,
-                                    "Şubedeki Tüm Hocalar": tum_h_str,
-                                })
-                            st.dataframe(pd.DataFrame(ozet_satirlar), use_container_width=True, hide_index=True)
-
-                st.divider()
-                st.markdown("**Öğrenci Kütüğü Yükleme Terminali**")
-                kutuk_modulu = st.selectbox(
-                    "Düzenlenecek Modül (Sadece seçili modülün öğrencileri güncellenir; diğer modüller korunur)",
-                    ["M1", "M2", "M3", "M4", "YazOkulu", "PF", "Tümü (Tüm Modüller)"],
-                    index=1,
-                    key="kutuk_modul_sec",
+                cur_d = conn.cursor()
+                cur_d.execute(
+                    """
+                    SELECT h.sube, h.kullanici_adi, COALESCE(k.isim, h.kullanici_adi) AS isim,
+                           BOOL_OR(COALESCE(h.sinif_danismani, FALSE)) AS sinif_danismani
+                    FROM hoca_atamalari h
+                    LEFT JOIN kullanicilar k ON h.kullanici_adi = k.kullanici_adi
+                    WHERE h.modul=%s
+                    GROUP BY h.sube, h.kullanici_adi, k.isim
+                    ORDER BY h.sube, isim
+                    """,
+                    (dan_modul,),
                 )
-                if kutuk_modulu == "Tümü (Tüm Modüller)":
-                    df_ogr_mevcut = pd.read_sql_query("SELECT ogrenci_no, ad_soyad, modul, sube FROM ogrenciler ORDER BY modul, sube, ad_soyad", conn)
+                dan_rows = cur_d.fetchall()
+                cur_d.close()
+
+                dan_sube_map = {}
+                for sb, ka, ism, is_d in dan_rows:
+                    sb_c = str(sb).upper().strip()
+                    dan_sube_map.setdefault(sb_c, []).append((ka, ism, bool(is_d)))
+
+                dan_subeler = sorted(dan_sube_map.keys())
+                if not dan_subeler:
+                    st.info(f"**{dan_modul}** modülünde henüz hoca atanmış şube bulunmuyor. Önce yukarıdan şubelere hoca atayın.")
                 else:
-                    df_ogr_mevcut = pd.read_sql_query("SELECT ogrenci_no, ad_soyad, modul, sube FROM ogrenciler WHERE modul=%s ORDER BY sube, ad_soyad", conn, params=(kutuk_modulu,))
+                    with cd2:
+                        dan_sube = st.selectbox("2. Şube", dan_subeler, key="danisman_sube_sec")
 
-                duzenlenen_ogr = st.data_editor(df_ogr_mevcut, num_rows="dynamic", use_container_width=True, key=f"ogr_editor_{kutuk_modulu}")
+                    sube_hocalari = dan_sube_map.get(dan_sube, [])
+                    with st.form(f"danisman_form_{dan_modul}_{dan_sube}"):
+                        st.markdown(f"**{dan_modul} — {dan_sube} Şubesine Atanmış Hocalar:**")
+                        danisman_secimleri = {}
+                        for ka, ism, is_d in sube_hocalari:
+                            danisman_secimleri[ka] = st.checkbox(
+                                f"🎓 {ism} ({ka}) — Sınıf Danışmanı (Not Giriş Yetkili)",
+                                value=is_d,
+                                key=f"chk_dan_{dan_modul}_{dan_sube}_{ka}",
+                            )
 
-                if st.button("Öğrenci Kütüğünü Kaydet", type="primary"):
-                    cur = conn.cursor()
-                    if kutuk_modulu == "Tümü (Tüm Modüller)":
-                        cur.execute("DELETE FROM ogrenciler")
-                        ogr_data = [
-                            (str(r['ogrenci_no']).strip(), str(r['ad_soyad']).strip(), str(r['modul']).strip(), str(r['sube']).strip().upper())
-                            for _, r in duzenlenen_ogr.iterrows()
-                            if pd.notnull(r['ogrenci_no']) and str(r['ogrenci_no']).strip() != ""
-                        ]
-                    else:
-                        cur.execute("DELETE FROM ogrenciler WHERE modul=%s", (kutuk_modulu,))
-                        ogr_data = [
-                            (str(r['ogrenci_no']).strip(), str(r['ad_soyad']).strip(), kutuk_modulu, str(r['sube']).strip().upper())
-                            for _, r in duzenlenen_ogr.iterrows()
-                            if pd.notnull(r['ogrenci_no']) and str(r['ogrenci_no']).strip() != ""
-                        ]
-                    if ogr_data:
-                        cur.executemany("INSERT INTO ogrenciler (ogrenci_no, ad_soyad, modul, sube) VALUES (%s, %s, %s, %s)", ogr_data)
-                    conn.commit()
-                    st.success(f"Öğrenci kütüğü ({kutuk_modulu}) başarıyla güncellendi! ({len(ogr_data)} kayıt)")
+                        if st.form_submit_button("💾 Sınıf Danışmanını Kaydet", type="primary"):
+                            cur_ds = conn.cursor()
+                            for ka, secili_mi in danisman_secimleri.items():
+                                cur_ds.execute(
+                                    "UPDATE hoca_atamalari SET sinif_danismani=%s WHERE modul=%s AND UPPER(TRIM(sube))=%s AND kullanici_adi=%s",
+                                    (bool(secili_mi), dan_modul, dan_sube, ka),
+                                )
+                            conn.commit()
+                            cur_ds.close()
+                            conn.close()
+                            secilen_isimler = [ism for ka, ism, _ in sube_hocalari if danisman_secimleri.get(ka)]
+                            ozet_txt = ", ".join(secilen_isimler) if secilen_isimler else "Danışman kaldırıldı"
+                            st.session_state["atama_islem_mesaj"] = f"✅ Değişiklikler Kaydedildi! ({dan_modul} - {dan_sube} Sınıf Danışmanı: {ozet_txt})"
+                            st.rerun()
 
-                conn.close()
+                    with st.expander(f"📋 {dan_modul} Modülü Sınıf Danışmanı Özeti ({len(dan_subeler)} Şube)", expanded=False):
+                        ozet_satirlar = []
+                        for sb in dan_subeler:
+                            h_list = dan_sube_map[sb]
+                            tum_h_str = ", ".join(ism for _, ism, _ in h_list)
+                            dan_list = [ism for _, ism, is_d in h_list if is_d]
+                            dan_str = ", ".join(dan_list) if dan_list else "⚠️ Atanmadı"
+                            ozet_satirlar.append({
+                                "Şube": sb,
+                                "Sınıf Danışmanı (Not Giriş Yetkili)": dan_str,
+                                "Şubedeki Tüm Hocalar": tum_h_str,
+                            })
+                        st.dataframe(pd.DataFrame(ozet_satirlar), use_container_width=True, hide_index=True)
 
-        with tab_rapor:
+            st.divider()
+            st.markdown("**Öğrenci Kütüğü Yükleme Terminali**")
+            kutuk_modulu = st.selectbox(
+                "Düzenlenecek Modül (Sadece seçili modülün öğrencileri güncellenir; diğer modüller korunur)",
+                ["M1", "M2", "M3", "M4", "YazOkulu", "PF", "Tümü (Tüm Modüller)"],
+                index=1,
+                key="kutuk_modul_sec",
+            )
+            if kutuk_modulu == "Tümü (Tüm Modüller)":
+                df_ogr_mevcut = pd.read_sql_query("SELECT ogrenci_no, ad_soyad, modul, sube FROM ogrenciler ORDER BY modul, sube, ad_soyad", conn)
+            else:
+                df_ogr_mevcut = pd.read_sql_query("SELECT ogrenci_no, ad_soyad, modul, sube FROM ogrenciler WHERE modul=%s ORDER BY sube, ad_soyad", conn, params=(kutuk_modulu,))
+
+            duzenlenen_ogr = st.data_editor(df_ogr_mevcut, num_rows="dynamic", use_container_width=True, key=f"ogr_editor_{kutuk_modulu}")
+
+            if st.button("Öğrenci Kütüğünü Kaydet", type="primary"):
+                cur = conn.cursor()
+                if kutuk_modulu == "Tümü (Tüm Modüller)":
+                    cur.execute("DELETE FROM ogrenciler")
+                    ogr_data = [
+                        (str(r['ogrenci_no']).strip(), str(r['ad_soyad']).strip(), str(r['modul']).strip(), str(r['sube']).strip().upper())
+                        for _, r in duzenlenen_ogr.iterrows()
+                        if pd.notnull(r['ogrenci_no']) and str(r['ogrenci_no']).strip() != ""
+                    ]
+                else:
+                    cur.execute("DELETE FROM ogrenciler WHERE modul=%s", (kutuk_modulu,))
+                    ogr_data = [
+                        (str(r['ogrenci_no']).strip(), str(r['ad_soyad']).strip(), kutuk_modulu, str(r['sube']).strip().upper())
+                        for _, r in duzenlenen_ogr.iterrows()
+                        if pd.notnull(r['ogrenci_no']) and str(r['ogrenci_no']).strip() != ""
+                    ]
+                if ogr_data:
+                    cur.executemany("INSERT INTO ogrenciler (ogrenci_no, ad_soyad, modul, sube) VALUES (%s, %s, %s, %s)", ogr_data)
+                conn.commit()
+                st.success(f"Öğrenci kütüğü ({kutuk_modulu}) başarıyla güncellendi! ({len(ogr_data)} kayıt)")
+
+            conn.close()
+
+        elif aktif_sekme == "📊 Analitik Raporlar":
             render_analitik_raporlar()
 
     elif st.session_state['rol'] == "Öğretim Elemanı":
