@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import io
 import zipfile
+from datetime import datetime
 from db_utils import get_db_connection, filtrele_sube_sinavlari
 from hoca_paneli import _tespit_cift_okumalar, _hesapla_cift_okuma_ort, _is_girdi
 from kapsam_gecerliligi import render_admin_kapsam_analizi
@@ -10,7 +11,45 @@ from rapor_motoru import (
     karne_satirlari_hazirla,
     create_modern_pdf,
     create_corporate_class_excel,
+    create_item_analysis_pdf,
 )
+
+
+def _madde_durum_ve_teshis(d_index: float, gucluk_p: float):
+    if d_index < 0:
+        return (
+            "Kritik (Negatif)",
+            "Alt %27 grubu üst %27'den yüksek puan almıştır. Cevap anahtarı hatası, ters kodlama veya yanıltıcı soru kökü açısından acil kontrol edilmelidir.",
+        )
+    if d_index >= 0.40:
+        return (
+            "Çok İyi Madde",
+            "Bilen ve bilmeyen öğrenciyi yüksek düzeyde ayırt ediyor. Madde bankasında referans olarak korunabilir.",
+        )
+    if d_index >= 0.30:
+        return (
+            "İyi Madde",
+            "Yeterli ayırt edicilik düzeyinde; mevcut haliyle kullanıma uygundur, küçük iyileştirmeler yapılabilir.",
+        )
+    if d_index >= 0.20:
+        return (
+            "Zayıf Madde",
+            "Sınırda ayırt edicilik; çeldiriciler ve yönerge netliği gözden geçirilmelidir.",
+        )
+    if gucluk_p >= 0.85:
+        return (
+            "Revize Edilmeli",
+            "Tavan etkisi (çok kolay, p >= 0.85): Öğrencilerin neredeyse tamamı tam puana yakın aldığı için ayırt edicilik düşmüştür. Çeldiriciler güçlendirilmeli veya seviye kalibre edilmelidir.",
+        )
+    if gucluk_p <= 0.30:
+        return (
+            "Revize Edilmeli",
+            "Taban etkisi (çok zor, p <= 0.30): Üst grup dahi düşük puan almıştır. Hedef CEFR/GSE düzeyi ve ders içi kapsam uyumu kontrol edilmelidir.",
+        )
+    return (
+        "Revize Edilmeli",
+        "Orta güçlükte olmasına rağmen yüksek ve düşük başarı gruplarını ayıramıyor. Soru kökleri, çeldiriciler veya puanlama rubriği revize edilmelidir.",
+    )
 
 
 def _analitik_css_uygula():
@@ -309,6 +348,23 @@ def render_analitik_raporlar():
             cur.execute("SELECT sinav_kodu, UPPER(TRIM(sube)), veri_json FROM notlar WHERE sinav_kodu LIKE %s", (f"{sec_modul_r}_%",))
             notlar_map = {(r[0], r[1]): r[2] for r in cur.fetchall()}
 
+            # Modül sınavlarının ToS sütunlarını tek sorguda çek ve çift okuma alt sütunlarını ayır
+            cur.execute(
+                "SELECT sinav_kodu, ana_bolum, alt_bolum, max_puan FROM sinav_tos WHERE sinav_kodu LIKE %s",
+                (f"{sec_modul_r}_%",),
+            )
+            tos_by_exam = {}
+            for sk_t, ana_b, alt_b, max_p in cur.fetchall():
+                col_name = f"{ana_b} - {alt_b}"
+                tos_by_exam.setdefault(sk_t, []).append((col_name, float(max_p or 0)))
+
+            exam_hoca_cols_map = {}
+            for sk_t, items in tos_by_exam.items():
+                tos_cols_t = list(dict.fromkeys(c for c, _ in items))
+                max_map_t = {c: mp for c, mp in items}
+                _, islenenler_t, _, _ = _tespit_cift_okumalar(tos_cols_t, max_map_t)
+                exam_hoca_cols_map[sk_t] = [c for c in tos_cols_t if c not in islenenler_t]
+
             tum_subeler_r = sorted(set(sube_ogr_counts.keys()) | atama_subeleri | {sb for (_, sb) in notlar_map.keys()})
 
             if not tum_subeler_r:
@@ -351,6 +407,7 @@ def render_analitik_raporlar():
 
                         if v_json:
                             df_not = pd.read_json(io.StringIO(v_json))
+                            df_not.columns = [str(c).strip() for c in df_not.columns]
                             kayit_satir_say = len(df_not)
                             if "Sınava Girdi" in df_not.columns:
                                 girdi_ser = df_not["Sınava Girdi"].apply(
@@ -359,13 +416,30 @@ def render_analitik_raporlar():
                             else:
                                 girdi_ser = pd.Series([True] * len(df_not), index=df_not.index)
 
-                            not_ser = (
-                                pd.to_numeric(df_not["Sınav Notu"], errors="coerce").fillna(0.0)
-                                if "Sınav Notu" in df_not.columns
-                                else pd.Series([0.0] * len(df_not), index=df_not.index)
-                            )
                             girmeyen_say = int((~girdi_ser).sum())
-                            notlanan_say = int((girdi_ser & (not_ser > 0)).sum())
+                            hoca_cols = exam_hoca_cols_map.get(sk, [])
+                            if hoca_cols:
+                                mevcut_hoca_cols = [c for c in hoca_cols if c in df_not.columns]
+                                if not mevcut_hoca_cols:
+                                    notlanan_say = 0
+                                else:
+                                    hoca_toplam = pd.Series([0.0] * len(df_not), index=df_not.index)
+                                    for hc in mevcut_hoca_cols:
+                                        hoca_toplam = hoca_toplam + pd.to_numeric(
+                                            df_not[hc].astype(str).str.replace(",", ".", regex=False),
+                                            errors="coerce",
+                                        ).fillna(0.0)
+                                    notlanan_say = int((girdi_ser & (hoca_toplam > 0)).sum())
+                            else:
+                                not_ser = (
+                                    pd.to_numeric(
+                                        df_not["Sınav Notu"].astype(str).str.replace(",", ".", regex=False),
+                                        errors="coerce",
+                                    ).fillna(0.0)
+                                    if "Sınav Notu" in df_not.columns
+                                    else pd.Series([0.0] * len(df_not), index=df_not.index)
+                                )
+                                notlanan_say = int((girdi_ser & (not_ser > 0)).sum())
 
                         payda = max(toplam_ogrenci, kayit_satir_say)
                         islenen_ogr = min(notlanan_say + girmeyen_say, payda) if payda > 0 else 0
@@ -575,68 +649,236 @@ def render_analitik_raporlar():
             )
             baslat = st.button("Analizi Başlat", type="primary") if secilen_sinav else False
 
+        md_state_key = f"md_sonuc_{secilen_sinav}_{sec_sube_md}" if secilen_sinav else None
+
         if secilen_sinav and baslat:
-            df_tos = pd.read_sql_query("SELECT ana_bolum, alt_bolum, max_puan FROM sinav_tos WHERE sinav_kodu=%s", conn, params=(secilen_sinav,))
-            max_puanlar = {f"{r['ana_bolum']} - {r['alt_bolum']}": float(r['max_puan']) for _, r in df_tos.iterrows()}
+            df_tos = pd.read_sql_query(
+                "SELECT ana_bolum, alt_bolum, kazanimlar, max_puan FROM sinav_tos WHERE sinav_kodu=%s",
+                conn,
+                params=(secilen_sinav,),
+            )
+            cur.execute("SELECT tolerans FROM sinav_ayarlari WHERE sinav_kodu=%s", (secilen_sinav,))
+            tol_row = cur.fetchone()
+            sinav_tol = int(tol_row[0]) if (tol_row and tol_row[0] is not None) else 6
+
             if sec_sube_md == "Tüm Şubeler":
                 cur.execute("SELECT veri_json FROM notlar WHERE sinav_kodu=%s", (secilen_sinav,))
             else:
                 cur.execute("SELECT veri_json FROM notlar WHERE sinav_kodu=%s AND sube=%s", (secilen_sinav, sec_sube_md))
+
             tum_ogrenciler = []
             for j in cur.fetchall():
                 tum_ogrenciler.extend(pd.read_json(io.StringIO(j[0])).to_dict('records'))
             df_hepsi = pd.DataFrame(tum_ogrenciler)
+            if not df_hepsi.empty:
+                df_hepsi.columns = [str(c).strip() for c in df_hepsi.columns]
             if "Sınava Girdi" in df_hepsi.columns:
-                df_hepsi = df_hepsi[df_hepsi["Sınava Girdi"] == True]
+                girdi_mask_md = df_hepsi["Sınava Girdi"].apply(_is_girdi)
+                df_hepsi = df_hepsi[girdi_mask_md].copy()
+
             if "Sınav Notu" not in df_hepsi.columns or len(df_hepsi) < 10:
+                st.session_state.pop(md_state_key, None)
                 st.warning("Aktif katılımcı verisi yetersiz (En az 10 öğrenci).")
             else:
-                df_hepsi = df_hepsi.sort_values(by="Sınav Notu", ascending=False)
-                n_27 = max(1, int(len(df_hepsi) * 0.27))
-                df_ust, df_alt = df_hepsi.head(n_27), df_hepsi.tail(n_27)
-                sonuclar = []
-                for bolum, max_p in max_puanlar.items():
-                    if bolum in df_hepsi.columns:
-                        ust_ortalama = df_ust[bolum].mean()
-                        alt_ortalama = df_alt[bolum].mean()
-                        d_index = (ust_ortalama / max_p if max_p > 0 else 0) - (alt_ortalama / max_p if max_p > 0 else 0)
-                        durum = "Çok İyi Madde" if d_index >= 0.40 else "İyi Madde" if d_index >= 0.30 else "Zayıf Madde" if d_index >= 0.20 else "Revize Edilmeli"
-                        sonuclar.append({"Bölüm": bolum, "Max": max_p, "Üst %27": round(ust_ortalama, 2), "Alt %27": round(alt_ortalama, 2), "D İndeksi": round(d_index, 3), "Yorum": durum})
-                df_s = pd.DataFrame(sonuclar)
-                if not df_s.empty:
-                    iyi_say = int(df_s["Yorum"].isin(["Çok İyi Madde", "İyi Madde"]).sum())
-                    revize_say = int((df_s["Yorum"] == "Revize Edilmeli").sum())
-                    st.markdown(
-                        _banner_html(
-                            f"{secilen_sinav.replace('_', ' ')} — Madde Ayırt Edicilik Analizi",
-                            f"Kapsam: {sec_sube_md} · Üst ve Alt %27 grup karşılaştırması (n={len(df_hepsi)})",
-                            f"{len(df_s)} Bölüm",
-                        ),
-                        unsafe_allow_html=True,
-                    )
-                    st.markdown(
-                        _kpi_cards_html([
-                            ("Ortalama D İndeksi", f"{df_s['D İndeksi'].mean():.3f}", True),
-                            ("Çok İyi / İyi Madde", str(iyi_say), False),
-                            ("Revize Edilmeli", str(revize_say), False),
-                            ("Aktif Katılımcı", str(len(df_hepsi)), False),
-                        ]),
-                        unsafe_allow_html=True,
-                    )
+                df_hepsi["Sınav Notu"] = pd.to_numeric(
+                    df_hepsi["Sınav Notu"].astype(str).str.replace(",", ".", regex=False),
+                    errors="coerce",
+                ).fillna(0.0)
+                df_hepsi = df_hepsi.sort_values(by="Sınav Notu", ascending=False).reset_index(drop=True)
+                n_aktif = len(df_hepsi)
+                n_27 = max(1, int(n_aktif * 0.27))
 
-                    def renk_ver(val):
-                        if not isinstance(val, str): return ''
-                        if "Çok İyi" in val: return 'background-color: #DCFCE7; color: #166534; font-weight: bold;'
-                        if "İyi Madde" in val: return 'color: #166534; font-weight: bold;'
-                        if "Zayıf" in val: return 'background-color: #FEF9C3; color: #854D0E; font-weight: bold;'
-                        if "Revize" in val: return 'background-color: #FEE2E2; color: #991B1B; font-weight: bold;'
-                        return ''
+                tos_cols = list(dict.fromkeys([f"{r['ana_bolum']} - {r['alt_bolum']}" for _, r in df_tos.iterrows()]))
+                max_puan_map = {
+                    f"{r['ana_bolum']} - {r['alt_bolum']}": float(r['max_puan'] or 0)
+                    for _, r in df_tos.iterrows()
+                }
+                kazanim_map = {
+                    f"{r['ana_bolum']} - {r['alt_bolum']}": str(r.get('kazanimlar') or '').strip()
+                    for _, r in df_tos.iterrows()
+                }
 
-                    try:
-                        styler = df_s.style.map(renk_ver, subset=['Yorum'])
-                    except AttributeError:
-                        styler = df_s.style.applymap(renk_ver, subset=['Yorum'])
-                    st.dataframe(styler, use_container_width=True, hide_index=True)
+                cift_ort_etiketler, islenenler_md, _, _ = _tespit_cift_okumalar(tos_cols, max_puan_map)
+                cift_by_c1 = {c1: (etk, c1, c2, c3) for etk, c1, c2, c3 in cift_ort_etiketler}
+
+                satirlar = []
+                for col in tos_cols:
+                    if col in cift_by_c1:
+                        etk, c1, c2, c3 = cift_by_c1[col]
+                        if c1 not in df_hepsi.columns and c2 not in df_hepsi.columns:
+                            continue
+                        max_p = max(max_puan_map.get(c1, 0.0), max_puan_map.get(c2, 0.0))
+                        kazanim = kazanim_map.get(c1, "")
+                        s_bolum = pd.Series(
+                            [
+                                float(_hesapla_cift_okuma_ort(row, c1, c2, c3, sinav_tol)[0])
+                                for _, row in df_hepsi.iterrows()
+                            ],
+                            index=df_hepsi.index,
+                        )
+                        bolum_adi = etk
+                    elif col not in islenenler_md:
+                        if col not in df_hepsi.columns:
+                            continue
+                        max_p = max_puan_map.get(col, 0.0)
+                        kazanim = kazanim_map.get(col, "")
+                        s_bolum = pd.to_numeric(
+                            df_hepsi[col].astype(str).str.replace(",", ".", regex=False),
+                            errors="coerce",
+                        ).fillna(0.0)
+                        bolum_adi = col
+                    else:
+                        continue
+
+                    genel_ort = float(s_bolum.mean())
+                    ss_raw = float(s_bolum.std(ddof=1)) if n_aktif > 1 else 0.0
+                    ss = 0.0 if pd.isna(ss_raw) else ss_raw
+                    gucluk_p = (genel_ort / max_p) if max_p > 0 else 0.0
+                    ust_ort = float(s_bolum.iloc[:n_27].mean())
+                    alt_ort = float(s_bolum.iloc[-n_27:].mean())
+                    d_index = ((ust_ort / max_p) - (alt_ort / max_p)) if max_p > 0 else 0.0
+
+                    kalan_toplam = df_hepsi["Sınav Notu"] - s_bolum
+                    kalan_ss = float(kalan_toplam.std(ddof=1)) if n_aktif > 1 else 0.0
+                    if ss > 0 and pd.notnull(kalan_ss) and kalan_ss > 0:
+                        r_raw = s_bolum.corr(kalan_toplam)
+                        r_kor = round(float(r_raw), 3) if pd.notnull(r_raw) else None
+                    else:
+                        r_kor = None
+
+                    durum, teshis = _madde_durum_ve_teshis(d_index, gucluk_p)
+                    satirlar.append({
+                        "bolum": bolum_adi,
+                        "kazanim": kazanim,
+                        "max_puan": round(max_p, 2),
+                        "genel_ort": round(genel_ort, 2),
+                        "ss": round(ss, 2),
+                        "gucluk_p": round(gucluk_p, 3),
+                        "ust_27": round(ust_ort, 2),
+                        "alt_27": round(alt_ort, 2),
+                        "d_indeksi": round(d_index, 3),
+                        "r_kor": r_kor,
+                        "durum": durum,
+                        "teshis": teshis,
+                    })
+
+                if satirlar:
+                    ort_d = sum(s["d_indeksi"] for s in satirlar) / len(satirlar)
+                    ort_p = sum(s["gucluk_p"] for s in satirlar) / len(satirlar)
+                    revize_kritik_say = sum(
+                        1 for s in satirlar if s["durum"] in ("Kritik (Negatif)", "Revize Edilmeli")
+                    )
+                    rapor_veri = {
+                        "sinav_kodu": secilen_sinav,
+                        "kapsam": sec_sube_md,
+                        "rapor_tarihi": datetime.now().strftime("%d.%m.%Y %H:%M"),
+                        "n_aktif": n_aktif,
+                        "n_27": n_27,
+                        "ort_d": round(ort_d, 3),
+                        "ort_p": round(ort_p, 3),
+                        "revize_kritik_say": revize_kritik_say,
+                        "satirlar": satirlar,
+                    }
+                    pdf_bytes = create_item_analysis_pdf(rapor_veri).getvalue()
+                    st.session_state[md_state_key] = {
+                        "rapor_veri": rapor_veri,
+                        "pdf_bytes": pdf_bytes,
+                    }
+                else:
+                    st.session_state.pop(md_state_key, None)
+                    st.warning("Bu sınav için analiz edilebilecek bölüm verisi bulunamadı.")
+
+        if md_state_key and md_state_key in st.session_state:
+            md_paket = st.session_state[md_state_key]
+            rv = md_paket["rapor_veri"]
+            satirlar_goster = rv["satirlar"]
+            n_aktif_g = rv["n_aktif"]
+            n_27_g = rv["n_27"]
+
+            st.markdown(
+                _banner_html(
+                    f"{rv['sinav_kodu'].replace('_', ' ')} — Madde Ayırt Edicilik ve Güçlük Analizi",
+                    f"Kapsam: {rv['kapsam']} · Kelley Üst/Alt %27 yöntemi (n={n_aktif_g}, n27={n_27_g})",
+                    f"{len(satirlar_goster)} Bölüm",
+                ),
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                _kpi_cards_html([
+                    ("Aktif Katılımcı (n)", str(n_aktif_g), False),
+                    ("Üst / Alt %27 (n27)", str(n_27_g), False),
+                    ("Ortalama D İndeksi", f"{rv['ort_d']:.3f}", True),
+                    ("Ortalama Güçlük (p)", f"{rv['ort_p']:.3f}", False),
+                    ("Revize / Kritik", str(rv["revize_kritik_say"]), False),
+                ]),
+                unsafe_allow_html=True,
+            )
+
+            if n_aktif_g < 30:
+                st.info(
+                    f"ℹ️ **Küçük Örneklem Notu (n = {n_aktif_g} < 30):** Katılımcı sayısı 30'un altında olduğundan "
+                    "D ve r istatistikleri örneklem dalgalanmalarına duyarlıdır; sonuçları uzman incelemesiyle birlikte değerlendirin."
+                )
+
+            pdf_dosya_adi = (
+                f"Madde_Analizi_{tr_to_eng(rv['sinav_kodu'])}_{tr_to_eng(rv['kapsam']).replace(' ', '_')}.pdf"
+            )
+            st.download_button(
+                "📄 Kurumsal Madde Analizi Raporu İndir (PDF)",
+                data=md_paket["pdf_bytes"],
+                file_name=pdf_dosya_adi,
+                mime="application/pdf",
+                type="primary",
+                key=f"dl_pdf_{md_state_key}",
+            )
+
+            df_s = pd.DataFrame([
+                {
+                    "Bölüm": s["bolum"],
+                    "Max Puan": s["max_puan"],
+                    "Genel Ort.": s["genel_ort"],
+                    "SS": s["ss"],
+                    "Güçlük (p)": s["gucluk_p"],
+                    "Üst %27 Ort.": s["ust_27"],
+                    "Alt %27 Ort.": s["alt_27"],
+                    "D İndeksi": s["d_indeksi"],
+                    "r (Bölüm-Toplam)": f"{s['r_kor']:.3f}" if s["r_kor"] is not None else "—",
+                    "Durum": s["durum"],
+                }
+                for s in satirlar_goster
+            ])
+
+            def renk_ver(val):
+                if not isinstance(val, str): return ''
+                if "Kritik" in val: return 'background-color: #FECACA; color: #7F1D1D; font-weight: bold;'
+                if "Çok İyi" in val: return 'background-color: #DCFCE7; color: #166534; font-weight: bold;'
+                if "İyi Madde" in val: return 'background-color: #ECFDF5; color: #166534; font-weight: bold;'
+                if "Zayıf" in val: return 'background-color: #FEF9C3; color: #854D0E; font-weight: bold;'
+                if "Revize" in val: return 'background-color: #FEE2E2; color: #991B1B; font-weight: bold;'
+                return ''
+
+            try:
+                styler = df_s.style.map(renk_ver, subset=['Durum'])
+            except AttributeError:
+                styler = df_s.style.applymap(renk_ver, subset=['Durum'])
+            st.dataframe(styler, use_container_width=True, hide_index=True)
+
+            st.markdown('<div class="analytics-sub-title">🩺 Teşhis ve Öneri (Testing Geri Bildirimi)</div>', unsafe_allow_html=True)
+            df_fb = pd.DataFrame([
+                {
+                    "Bölüm": s["bolum"],
+                    "D İndeksi": s["d_indeksi"],
+                    "Güçlük (p)": s["gucluk_p"],
+                    "Durum": s["durum"],
+                    "Teşhis / Öneri": s["teshis"],
+                }
+                for s in satirlar_goster
+            ])
+            try:
+                styler_fb = df_fb.style.map(renk_ver, subset=['Durum'])
+            except AttributeError:
+                styler_fb = df_fb.style.applymap(renk_ver, subset=['Durum'])
+            st.dataframe(styler_fb, use_container_width=True, hide_index=True)
 
     # ----------------------------------------------------
     # 5. PUANLAYICI GÜVENİRLİĞİ (MODÜL -> ŞUBE -> SINAV)

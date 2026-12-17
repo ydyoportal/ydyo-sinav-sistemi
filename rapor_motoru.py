@@ -1,13 +1,15 @@
 import io
 import os
 import re
+from datetime import datetime
+from xml.sax.saxutils import escape as _xml_escape
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.drawing.image import Image as XLImage
-from reportlab.lib.pagesizes import A4
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Flowable, Image
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Flowable, Image, KeepTogether
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -27,14 +29,23 @@ FONT_BODY = "Helvetica"
 FONT_BODY_MED = "Helvetica-Bold"
 USE_TTF = False
 
+def _find_font_path(filename):
+    for candidate in (os.path.join("fonts", filename), filename):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
 try:
-    if os.path.exists("fonts/DMSans-Bold.ttf") and os.path.exists("fonts/Jost-Regular.ttf"):
-        pdfmetrics.registerFont(TTFont("DMSans-Bold", "fonts/DMSans-Bold.ttf"))
-        pdfmetrics.registerFont(TTFont("Jost-Regular", "fonts/Jost-Regular.ttf"))
+    _dm_bold = _find_font_path("DMSans-Bold.ttf")
+    _jost_reg = _find_font_path("Jost-Regular.ttf")
+    _jost_med = _find_font_path("Jost-Medium.ttf")
+    if _dm_bold and _jost_reg:
+        pdfmetrics.registerFont(TTFont("DMSans-Bold", _dm_bold))
+        pdfmetrics.registerFont(TTFont("Jost-Regular", _jost_reg))
         FONT_HEADING = "DMSans-Bold"
         FONT_BODY = "Jost-Regular"
-        if os.path.exists("fonts/Jost-Medium.ttf"):
-            pdfmetrics.registerFont(TTFont("Jost-Medium", "fonts/Jost-Medium.ttf"))
+        if _jost_med:
+            pdfmetrics.registerFont(TTFont("Jost-Medium", _jost_med))
             FONT_BODY_MED = "Jost-Medium"
         else:
             FONT_BODY_MED = "DMSans-Bold"
@@ -45,6 +56,9 @@ except Exception:
 def pdf_txt(text):
     s = str(text) if text is not None else ""
     return s if USE_TTF else tr_to_eng(s)
+
+def _pdf_esc(text):
+    return _xml_escape(pdf_txt(text))
 
 def safe_float(val):
     try:
@@ -599,5 +613,581 @@ def create_modern_pdf(rapor_verileri):
             elements.append(PageBreak())
 
     doc.build(elements, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
+    buffer.seek(0)
+    return buffer
+
+
+def _durum_renkleri(durum: str):
+    """Durum etiketi için (arka_plan_hex, yazi_hex) döner."""
+    d = str(durum or "")
+    if "Kritik" in d:
+        return "#FECACA", "#7F1D1D"
+    if "Revize" in d:
+        return "#FEE2E2", "#991B1B"
+    if "Zayıf" in d or "Zayif" in d:
+        return "#FEF9C3", "#854D0E"
+    if "Çok İyi" in d or "Cok Iyi" in d:
+        return "#DCFCE7", "#166534"
+    if "İyi" in d or "Iyi" in d:
+        return "#ECFDF5", "#166534"
+    return "#F1F5F9", "#334155"
+
+
+def create_item_analysis_pdf(rapor_veri: dict):
+    """
+    Kurumsal A4 Yatay Madde Ayırt Edicilik ve Güçlük Analiz Raporu (ReportLab).
+    rapor_veri anahtarları:
+      sinav_kodu, kapsam, rapor_tarihi (opsiyonel), n_aktif, n_27,
+      ort_d, ort_p, revize_kritik_say, satirlar (list[dict])
+    """
+    buffer = io.BytesIO()
+    page_w, page_h = landscape(A4)
+    margin_x = 26
+    content_w = page_w - (2 * margin_x)  # ~790 pt
+
+    sinav_kodu = str(rapor_veri.get("sinav_kodu", "")).strip()
+    sinav_temiz = sinav_kodu.replace("_", " ").strip() or "Sınav"
+    kapsam = str(rapor_veri.get("kapsam", "Tüm Şubeler")).strip() or "Tüm Şubeler"
+    rapor_tarihi = str(rapor_veri.get("rapor_tarihi") or datetime.now().strftime("%d.%m.%Y %H:%M"))
+    n_aktif = int(rapor_veri.get("n_aktif", 0))
+    n_27 = int(rapor_veri.get("n_27", 0))
+    ort_d = safe_float(rapor_veri.get("ort_d", 0.0))
+    ort_p = safe_float(rapor_veri.get("ort_p", 0.0))
+    revize_kritik_say = int(rapor_veri.get("revize_kritik_say", 0))
+    satirlar = list(rapor_veri.get("satirlar", []))
+
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=landscape(A4),
+        rightMargin=margin_x,
+        leftMargin=margin_x,
+        topMargin=80,
+        bottomMargin=38,
+        title=pdf_txt(f"{sinav_temiz} - Madde Ayırt Edicilik Raporu"),
+        author=pdf_txt("KTO Karatay Üniversitesi - YDYO Ölçme ve Değerlendirme Ofisi"),
+    )
+
+    def _on_page(canvas, _doc):
+        canvas.saveState()
+        # --- KURUMSAL HEADER ---
+        header_h = 54
+        header_y = page_h - header_h - 14
+        canvas.setFillColor(colors.HexColor("#1A365D"))
+        canvas.roundRect(margin_x, header_y, content_w, header_h, 4, fill=1, stroke=0)
+
+        # Alt turuncu vurgu çizgisi
+        canvas.setStrokeColor(colors.HexColor("#E84C0F"))
+        canvas.setLineWidth(2.6)
+        canvas.line(margin_x, header_y, margin_x + content_w, header_y)
+
+        text_x = margin_x + 12
+        if os.path.exists("logo.png"):
+            try:
+                ir = ImageReader("logo.png")
+                iw, ih = ir.getSize()
+                lh = 34
+                lw = min(lh * (iw / float(ih)), 92)
+                canvas.drawImage(
+                    "logo.png",
+                    margin_x + 10,
+                    header_y + (header_h - lh) / 2.0,
+                    width=lw,
+                    height=lh,
+                    preserveAspectRatio=True,
+                    mask='auto',
+                )
+                text_x = margin_x + lw + 20
+            except Exception:
+                pass
+
+        canvas.setFillColor(colors.white)
+        canvas.setFont(FONT_HEADING, 11)
+        canvas.drawString(
+            text_x,
+            header_y + 32,
+            pdf_txt("KTO KARATAY ÜNİVERSİTESİ — YABANCI DİLLER YÜKSEKOKULU"),
+        )
+        canvas.setFillColor(colors.HexColor("#CBD5E1"))
+        canvas.setFont(FONT_BODY, 8.2)
+        canvas.drawString(
+            text_x,
+            header_y + 15,
+            pdf_txt("Ölçme ve Değerlendirme Ofisi | Madde Ayırt Edicilik ve Güçlük Analiz Raporu"),
+        )
+
+        # Sağ üst metadata
+        right_x = margin_x + content_w - 12
+        canvas.setFillColor(colors.white)
+        canvas.setFont(FONT_HEADING, 10.5)
+        canvas.drawRightString(right_x, header_y + 32, pdf_txt(sinav_temiz))
+        canvas.setFillColor(colors.HexColor("#FDBA74"))
+        canvas.setFont(FONT_BODY_MED, 7.8)
+        canvas.drawRightString(
+            right_x,
+            header_y + 15,
+            pdf_txt(f"Kapsam: {kapsam}  |  Tarih: {rapor_tarihi}"),
+        )
+
+        # --- KURUMSAL FOOTER ---
+        canvas.setStrokeColor(colors.HexColor("#CBD5E1"))
+        canvas.setLineWidth(0.6)
+        canvas.line(margin_x, 28, page_w - margin_x, 28)
+        canvas.setFont(FONT_BODY, 7.5)
+        canvas.setFillColor(colors.HexColor("#64748B"))
+        canvas.drawString(
+            margin_x,
+            16,
+            pdf_txt("KTO Karatay YDY Sınav & Analitik Portalı — PUKÖ Kalite Dokümanı"),
+        )
+        canvas.setFont(FONT_BODY_MED, 7.5)
+        canvas.setFillColor(colors.HexColor("#1A365D"))
+        canvas.drawRightString(page_w - margin_x, 16, pdf_txt(f"Sayfa {_doc.page}"))
+        canvas.restoreState()
+
+    # --- STİLLER ---
+    st_sec_head = ParagraphStyle(
+        'ItemSecHead',
+        fontName=FONT_HEADING,
+        fontSize=10.5,
+        leading=13.5,
+        textColor=colors.HexColor("#1A365D"),
+        spaceBefore=6,
+        spaceAfter=5,
+    )
+    st_kpi_lbl = ParagraphStyle(
+        'ItemKpiLbl',
+        fontName=FONT_HEADING,
+        fontSize=7.2,
+        leading=9.2,
+        textColor=colors.HexColor("#64748B"),
+        alignment=1,
+    )
+    st_kpi_navy = ParagraphStyle(
+        'ItemKpiNavy',
+        fontName=FONT_HEADING,
+        fontSize=13,
+        leading=16,
+        textColor=colors.HexColor("#1A365D"),
+        alignment=1,
+    )
+    st_kpi_orange = ParagraphStyle(
+        'ItemKpiOrange',
+        fontName=FONT_HEADING,
+        fontSize=13,
+        leading=16,
+        textColor=colors.HexColor("#E84C0F"),
+        alignment=1,
+    )
+    st_kpi_alert = ParagraphStyle(
+        'ItemKpiAlert',
+        fontName=FONT_HEADING,
+        fontSize=13,
+        leading=16,
+        textColor=colors.HexColor("#DC2626" if revize_kritik_say > 0 else "#16A34A"),
+        alignment=1,
+    )
+    st_body = ParagraphStyle(
+        'ItemBody',
+        fontName=FONT_BODY,
+        fontSize=8.0,
+        leading=11.0,
+        textColor=colors.HexColor("#1E293B"),
+    )
+    st_body_sm = ParagraphStyle(
+        'ItemBodySm',
+        fontName=FONT_BODY,
+        fontSize=7.2,
+        leading=9.5,
+        textColor=colors.HexColor("#475569"),
+    )
+    st_warn = ParagraphStyle(
+        'ItemWarn',
+        fontName=FONT_BODY_MED,
+        fontSize=7.8,
+        leading=10.5,
+        textColor=colors.HexColor("#92400E"),
+    )
+    st_th = ParagraphStyle(
+        'ItemTH',
+        fontName=FONT_HEADING,
+        fontSize=7.5,
+        leading=9.5,
+        textColor=colors.white,
+        alignment=1,
+    )
+    st_th_l = ParagraphStyle(
+        'ItemTHL',
+        fontName=FONT_HEADING,
+        fontSize=7.5,
+        leading=9.5,
+        textColor=colors.white,
+        alignment=0,
+    )
+    st_td_bold = ParagraphStyle(
+        'ItemTDBold',
+        fontName=FONT_HEADING,
+        fontSize=7.8,
+        leading=10.0,
+        textColor=colors.HexColor("#0F172A"),
+    )
+    st_td_c = ParagraphStyle(
+        'ItemTDC',
+        fontName=FONT_BODY_MED,
+        fontSize=7.8,
+        leading=10.0,
+        textColor=colors.HexColor("#1E293B"),
+        alignment=1,
+    )
+    st_td_l = ParagraphStyle(
+        'ItemTDL',
+        fontName=FONT_BODY,
+        fontSize=7.8,
+        leading=10.5,
+        textColor=colors.HexColor("#1E293B"),
+    )
+
+    elements = []
+
+    # 1. ÖZET KPI KARTLARI BANDI (5 kart, toplam 790 pt)
+    card_w = 150
+    gap_w = 10
+
+    def _kpi_card(lbl, val, val_style, accent_hex):
+        t = Table(
+            [[Paragraph(_pdf_esc(lbl), st_kpi_lbl)], [Paragraph(_pdf_esc(val), val_style)]],
+            colWidths=[card_w],
+        )
+        t.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.white),
+            ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+            ('LINEABOVE', (0, 0), (-1, 0), 2.4, colors.HexColor(accent_hex)),
+            ('TOPPADDING', (0, 0), (-1, 0), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 2),
+            ('TOPPADDING', (0, 1), (-1, 1), 1),
+            ('BOTTOMPADDING', (0, 1), (-1, 1), 6),
+        ]))
+        return t
+
+    kpi_row = Table([[
+        _kpi_card("AKTİF KATILIMCI (n)", str(n_aktif), st_kpi_navy, "#1A365D"),
+        "",
+        _kpi_card("ÜST / ALT %27 GRUP (n27)", str(n_27), st_kpi_navy, "#1A365D"),
+        "",
+        _kpi_card("ORTALAMA D İNDEKSİ", f"{ort_d:.3f}", st_kpi_orange, "#E84C0F"),
+        "",
+        _kpi_card("ORTALAMA GÜÇLÜK (p)", f"{ort_p:.3f}", st_kpi_navy, "#1A365D"),
+        "",
+        _kpi_card(
+            "REVİZE / KRİTİK BÖLÜM",
+            str(revize_kritik_say),
+            st_kpi_alert,
+            "#DC2626" if revize_kritik_say > 0 else "#16A34A",
+        ),
+    ]], colWidths=[card_w, gap_w, card_w, gap_w, card_w, gap_w, card_w, gap_w, card_w])
+    kpi_row.setStyle(TableStyle([
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 0),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    elements.append(kpi_row)
+    elements.append(Spacer(1, 9))
+
+    # 2. METODOLOJİ VE YORUMLAMA KILAVUZU KUTUSU
+    metod_metin = (
+        f"<font name='{FONT_HEADING}' color='#1A365D'>{_pdf_esc('Metodoloji (Kelley Üst %27 – Alt %27 Yöntemi):')}</font> "
+        + _pdf_esc(
+            "Sınava katılan öğrenciler toplam sınav notuna göre yüksekten düşüğe sıralanır; en üst %27 (Üst Grup) "
+            "ve en alt %27 (Alt Grup) dilimlerinin her bölüm için maksimum puana normalize edilmiş ortalamaları farkı "
+            "D ayırt edicilik indeksini verir: D = (Üst %27 Ort. / Max) - (Alt %27 Ort. / Max). "
+            "Güçlük indeksi p = Genel Ort. / Max olup 1'e yaklaştıkça bölümün kolaylaştığını, 0'a yaklaştıkça zorlaştığını gösterir. "
+            "r değeri, bölüm puanı ile öğrencinin o bölüm hariç kalan toplam puanı arasındaki Pearson korelasyonudur."
+        )
+    )
+
+    esikler = [
+        ("D >= 0.40 : Çok İyi", "#DCFCE7", "#166534"),
+        ("0.30 - 0.39 : İyi", "#ECFDF5", "#166534"),
+        ("0.20 - 0.29 : Zayıf", "#FEF9C3", "#854D0E"),
+        ("0.00 - 0.19 : Revize Edilmeli", "#FEE2E2", "#991B1B"),
+        ("D < 0 : Kritik (Negatif)", "#FECACA", "#7F1D1D"),
+    ]
+    esik_cells = [
+        Paragraph(
+            f"<font name='{FONT_HEADING}' color='{fg}'>{_pdf_esc(lbl)}</font>",
+            ParagraphStyle(f'Esik{idx}', fontName=FONT_HEADING, fontSize=7.3, leading=9.5, alignment=1),
+        )
+        for idx, (lbl, _, fg) in enumerate(esikler)
+    ]
+    esik_tbl = Table([esik_cells], colWidths=[152, 140, 145, 168, 163])
+    esik_style = [
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('BOX', (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+        ('INNERGRID', (0, 0), (-1, -1), 0.4, colors.HexColor("#FFFFFF")),
+    ]
+    for idx, (_, bg, _) in enumerate(esikler):
+        esik_style.append(('BACKGROUND', (idx, 0), (idx, 0), colors.HexColor(bg)))
+    esik_tbl.setStyle(TableStyle(esik_style))
+
+    metod_rows = [
+        [Paragraph(metod_metin, st_body)],
+        [esik_tbl],
+    ]
+    if n_aktif < 30:
+        uyari_txt = (
+            f"<font name='{FONT_HEADING}' color='#92400E'>{_pdf_esc('Küçük Örneklem Uyarısı:')}</font> "
+            + _pdf_esc(
+                f"Aktif katılımcı sayısı n = {n_aktif} (< 30) olduğu için D ve r istatistikleri örneklem dalgalanmalarına "
+                "duyarlıdır. Karar süreçlerinde sonuçların uzman içerik incelemesiyle birlikte değerlendirilmesi önerilir."
+            )
+        )
+        metod_rows.append([Paragraph(uyari_txt, st_warn)])
+
+    metod_box = Table(metod_rows, colWidths=[content_w])
+    metod_box_style = [
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+        ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+        ('LINEBEFORE', (0, 0), (0, -1), 3.0, colors.HexColor("#1A365D")),
+        ('LEFTPADDING', (0, 0), (-1, -1), 10),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+        ('TOPPADDING', (0, 0), (-1, 0), 7),
+        ('BOTTOMPADDING', (0, -1), (-1, -1), 7),
+        ('TOPPADDING', (0, 1), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -2), 4),
+    ]
+    if n_aktif < 30:
+        metod_box_style.append(('BACKGROUND', (0, 2), (-1, 2), colors.HexColor("#FFFBEB")))
+        metod_box_style.append(('LINEABOVE', (0, 2), (-1, 2), 0.5, colors.HexColor("#F59E0B")))
+    metod_box.setStyle(TableStyle(metod_box_style))
+    elements.append(metod_box)
+    elements.append(Spacer(1, 10))
+
+    # 3. BÖLÜM BAZLI İSTATİSTİK TABLOSU (10 sütun, toplam 790 pt)
+    elements.append(Paragraph(_pdf_esc("1. Bölüm Bazlı Madde İstatistikleri"), st_sec_head))
+
+    stat_headers = [
+        Paragraph(_pdf_esc("Bölüm / Kazanım"), st_th_l),
+        Paragraph(_pdf_esc("Max"), st_th),
+        Paragraph(_pdf_esc("Genel Ort."), st_th),
+        Paragraph(_pdf_esc("SS"), st_th),
+        Paragraph(_pdf_esc("Güçlük (p)"), st_th),
+        Paragraph(_pdf_esc("Üst %27"), st_th),
+        Paragraph(_pdf_esc("Alt %27"), st_th),
+        Paragraph(_pdf_esc("D İndeksi"), st_th),
+        Paragraph(_pdf_esc("r"), st_th),
+        Paragraph(_pdf_esc("Durum"), st_th),
+    ]
+    stat_rows = [stat_headers]
+    stat_col_w = [210, 42, 56, 46, 56, 56, 56, 58, 48, 162]
+
+    for s in satirlar:
+        bolum_ad = _pdf_esc(s.get("bolum", ""))
+        kaz_str = str(s.get("kazanim") or "").strip()
+        if kaz_str:
+            bolum_html = (
+                f"<font name='{FONT_HEADING}' color='#0F172A'>{bolum_ad}</font><br/>"
+                f"<font name='{FONT_BODY}' size='6.8' color='#64748B'>{_pdf_esc(kaz_str)}</font>"
+            )
+        else:
+            bolum_html = f"<font name='{FONT_HEADING}' color='#0F172A'>{bolum_ad}</font>"
+
+        r_val = s.get("r_kor")
+        r_txt = f"{float(r_val):.3f}" if (r_val is not None and pd.notnull(r_val)) else "—"
+        durum_str = str(s.get("durum", ""))
+        _, d_fg = _durum_renkleri(durum_str)
+        st_durum = ParagraphStyle(
+            'ItemDurumCell',
+            fontName=FONT_HEADING,
+            fontSize=7.5,
+            leading=9.5,
+            textColor=colors.HexColor(d_fg),
+            alignment=1,
+        )
+
+        stat_rows.append([
+            Paragraph(bolum_html, st_td_l),
+            Paragraph(f"{safe_float(s.get('max_puan', 0)):g}", st_td_c),
+            Paragraph(f"{safe_float(s.get('genel_ort', 0)):.2f}", st_td_c),
+            Paragraph(f"{safe_float(s.get('ss', 0)):.2f}", st_td_c),
+            Paragraph(f"{safe_float(s.get('gucluk_p', 0)):.3f}", st_td_c),
+            Paragraph(f"{safe_float(s.get('ust_27', 0)):.2f}", st_td_c),
+            Paragraph(f"{safe_float(s.get('alt_27', 0)):.2f}", st_td_c),
+            Paragraph(f"{safe_float(s.get('d_indeksi', 0)):.3f}", st_td_c),
+            Paragraph(_pdf_esc(r_txt), st_td_c),
+            Paragraph(_pdf_esc(durum_str), st_durum),
+        ])
+
+    stat_tbl = Table(stat_rows, colWidths=stat_col_w, repeatRows=1)
+    stat_style = [
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#1A365D")),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, 0), 6),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 6),
+        ('TOPPADDING', (0, 1), (-1, -1), 4.5),
+        ('BOTTOMPADDING', (0, 1), (-1, -1), 4.5),
+        ('LEFTPADDING', (0, 0), (-1, -1), 5),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+        ('LINEBELOW', (0, 1), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
+        ('LINEBELOW', (0, -1), (-1, -1), 1.0, colors.HexColor("#1A365D")),
+    ]
+    for i in range(1, len(stat_rows)):
+        stat_style.append(('NOSPLIT', (0, i), (-1, i)))
+        if i % 2 == 0:
+            stat_style.append(('BACKGROUND', (0, i), (-1, i), colors.HexColor("#F8FAFC")))
+        d_bg, _ = _durum_renkleri(satirlar[i - 1].get("durum", ""))
+        stat_style.append(('BACKGROUND', (9, i), (9, i), colors.HexColor(d_bg)))
+    stat_tbl.setStyle(TableStyle(stat_style))
+    elements.append(stat_tbl)
+    elements.append(Spacer(1, 12))
+
+    # 4. DETAYLI DEĞERLENDİRME VE TESTING GERİ BİLDİRİMİ
+    elements.append(Paragraph(_pdf_esc("2. Detaylı Değerlendirme ve Testing Geri Bildirimi"), st_sec_head))
+
+    fb_headers = [
+        Paragraph(_pdf_esc("Bölüm ve Göstergeler"), st_th_l),
+        Paragraph(_pdf_esc("Durum"), st_th),
+        Paragraph(_pdf_esc("Teşhis ve Ölçme-Değerlendirme Önerisi"), st_th_l),
+    ]
+    fb_rows = [fb_headers]
+    fb_col_w = [185, 115, 490]
+
+    for s in satirlar:
+        d_val = safe_float(s.get("d_indeksi", 0))
+        p_val = safe_float(s.get("gucluk_p", 0))
+        r_val = s.get("r_kor")
+        r_part = f" | r = {float(r_val):.3f}" if (r_val is not None and pd.notnull(r_val)) else ""
+        bolum_meta = (
+            f"<font name='{FONT_HEADING}' color='#0F172A'>{_pdf_esc(s.get('bolum', ''))}</font><br/>"
+            f"<font name='{FONT_BODY_MED}' size='7.0' color='#475569'>"
+            f"{_pdf_esc(f'D = {d_val:.3f} | p = {p_val:.3f}{r_part}')}</font>"
+        )
+        durum_str = str(s.get("durum", ""))
+        _, d_fg = _durum_renkleri(durum_str)
+        st_fb_durum = ParagraphStyle(
+            'ItemFBDurum',
+            fontName=FONT_HEADING,
+            fontSize=7.5,
+            leading=9.5,
+            textColor=colors.HexColor(d_fg),
+            alignment=1,
+        )
+        teshis_metni = str(s.get("teshis") or "").strip()
+        detay_aciklama = (
+            f"<font name='{FONT_BODY_MED}' color='#1A365D'>"
+            f"{_pdf_esc(f'[D={d_val:.3f}, p={p_val:.3f}]')} </font>"
+            + _pdf_esc(teshis_metni)
+        )
+        fb_rows.append([
+            Paragraph(bolum_meta, st_td_l),
+            Paragraph(_pdf_esc(durum_str), st_fb_durum),
+            Paragraph(detay_aciklama, st_td_l),
+        ])
+
+    fb_tbl = Table(fb_rows, colWidths=fb_col_w, repeatRows=1)
+    fb_style = [
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#1A365D")),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, 0), 6),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 6),
+        ('TOPPADDING', (0, 1), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 1), (-1, -1), 5),
+        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ('LINEBELOW', (0, 1), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
+        ('LINEBELOW', (0, -1), (-1, -1), 1.0, colors.HexColor("#1A365D")),
+    ]
+    for i in range(1, len(fb_rows)):
+        fb_style.append(('NOSPLIT', (0, i), (-1, i)))
+        if i % 2 == 0:
+            fb_style.append(('BACKGROUND', (0, i), (-1, i), colors.HexColor("#F8FAFC")))
+        d_bg, _ = _durum_renkleri(satirlar[i - 1].get("durum", ""))
+        fb_style.append(('BACKGROUND', (1, i), (1, i), colors.HexColor(d_bg)))
+    fb_tbl.setStyle(TableStyle(fb_style))
+    elements.append(fb_tbl)
+    elements.append(Spacer(1, 12))
+
+    # 5. ÖLÇME VE DEĞERLENDİRME OFİSİ AKSİYON ÖZETİ + İMZA SATIRI
+    kritikler = [s for s in satirlar if "Kritik" in str(s.get("durum", ""))]
+    revizeler = [s for s in satirlar if "Revize" in str(s.get("durum", ""))]
+    zayiflar = [s for s in satirlar if "Zayıf" in str(s.get("durum", "")) or "Zayif" in str(s.get("durum", ""))]
+
+    aksiyon_satirlari = []
+    if kritikler:
+        adlar = ", ".join(f"{s['bolum']} (D={safe_float(s['d_indeksi']):.3f})" for s in kritikler)
+        aksiyon_satirlari.append(
+            f"<font name='{FONT_HEADING}' color='#7F1D1D'>{_pdf_esc('1. Öncelik — Acil İnceleme (Kritik / Negatif D):')}</font> "
+            + _pdf_esc(f"{adlar}. Cevap anahtarı, ters kodlama ve soru kökleri derhal gözden geçirilmelidir.")
+        )
+    if revizeler:
+        adlar = ", ".join(
+            f"{s['bolum']} (D={safe_float(s['d_indeksi']):.3f}, p={safe_float(s['gucluk_p']):.2f})"
+            for s in revizeler
+        )
+        aksiyon_satirlari.append(
+            f"<font name='{FONT_HEADING}' color='#991B1B'>{_pdf_esc('2. Öncelik — Madde Revizyonu (D < 0.20):')}</font> "
+            + _pdf_esc(f"{adlar}. Tavan/taban etkisi veya çeldirici zayıflığı yönünden revize edilmelidir.")
+        )
+    if zayiflar:
+        adlar = ", ".join(f"{s['bolum']} (D={safe_float(s['d_indeksi']):.3f})" for s in zayiflar)
+        aksiyon_satirlari.append(
+            f"<font name='{FONT_HEADING}' color='#854D0E'>{_pdf_esc('3. Öncelik — İyileştirme Önerisi (0.20 <= D < 0.30):')}</font> "
+            + _pdf_esc(f"{adlar}. Bir sonraki uygulama öncesinde çeldirici ve yönerge netliği güçlendirilebilir.")
+        )
+    if not aksiyon_satirlari:
+        aksiyon_satirlari.append(
+            f"<font name='{FONT_HEADING}' color='#166534'>{_pdf_esc('Genel Değerlendirme — Olumlu:')}</font> "
+            + _pdf_esc(
+                "Sınavın tüm bölümleri yeterli veya yüksek ayırt edicilik düzeyindedir (D >= 0.30). "
+                "Acil revizyon gerektiren bir bölüm tespit edilmemiş olup mevcut madde yapısı referans olarak korunabilir."
+            )
+        )
+
+    aksiyon_box = Table(
+        [[Paragraph(a, st_body)] for a in aksiyon_satirlari],
+        colWidths=[content_w],
+    )
+    aksiyon_box.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+        ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+        ('LINEBEFORE', (0, 0), (0, -1), 3.0, colors.HexColor("#E84C0F")),
+        ('LEFTPADDING', (0, 0), (-1, -1), 10),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+    ]))
+
+    imza_tbl = Table(
+        [[
+            Paragraph(
+                f"<font name='{FONT_HEADING}' color='#1A365D'>{_pdf_esc('İnceleyen / Testing Ofisi:')}</font> "
+                + _pdf_esc("________________________________________"),
+                st_body,
+            ),
+            Paragraph(
+                f"<font name='{FONT_HEADING}' color='#1A365D'>{_pdf_esc('Tarih:')}</font> "
+                + _pdf_esc(rapor_tarihi.split(" ")[0]),
+                ParagraphStyle('ImzaRight', fontName=FONT_BODY, fontSize=8.2, leading=11, textColor=colors.HexColor("#1E293B"), alignment=2),
+            ),
+        ]],
+        colWidths=[540, 250],
+    )
+    imza_tbl.setStyle(TableStyle([
+        ('TOPPADDING', (0, 0), (-1, -1), 12),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('LEFTPADDING', (0, 0), (-1, -1), 4),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ('LINEABOVE', (0, 0), (-1, 0), 0.4, colors.HexColor("#CBD5E1")),
+    ]))
+
+    elements.append(KeepTogether([
+        Paragraph(_pdf_esc("3. Ölçme ve Değerlendirme Ofisi Aksiyon Özeti"), st_sec_head),
+        aksiyon_box,
+        Spacer(1, 12),
+        imza_tbl,
+    ]))
+
+    doc.build(elements, onFirstPage=_on_page, onLaterPages=_on_page)
     buffer.seek(0)
     return buffer
