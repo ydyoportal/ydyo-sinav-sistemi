@@ -1,5 +1,10 @@
+import io
+import hashlib
 import streamlit as st
 import pandas as pd
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.worksheet.datavalidation import DataValidation
 from db_utils import (
     get_logo_b64,
     hash_sifre,
@@ -12,7 +17,184 @@ from db_utils import (
     filtrele_sube_sinavlari,
 )
 from admin_analitik import render_analitik_raporlar
-from hoca_paneli import render_hoca_paneli, render_cift_okuma_girisi
+from hoca_paneli import render_hoca_paneli, render_cift_okuma_girisi, _tespit_cift_okumalar, _to_float_safe
+
+
+TOS_SUTUNLAR = [
+    "Ana Bölüm",
+    "Alt Bölüm (A Kitapçığı Yeri)",
+    "B Kitapçığındaki Yeri (İsteğe Bağlı)",
+    "Ölçülen Kazanımlar",
+    "Max Puan",
+]
+
+
+def _olustur_ornek_tos_excel(ana_bolumler):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "ToS_Yukleme"
+
+    fill_navy = PatternFill(start_color="1A365D", end_color="1A365D", fill_type="solid")
+    fill_zebra = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    font_th = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_td = Font(name="Calibri", size=10, color="1E293B")
+    thin = Side(border_style="thin", color="CBD5E1")
+    border_cell = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    ws.row_dimensions[1].height = 24
+    for col_i, baslik in enumerate(TOS_SUTUNLAR, start=1):
+        c = ws.cell(row=1, column=col_i, value=baslik)
+        c.font = font_th
+        c.fill = fill_navy
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = border_cell
+
+    ornek_satirlar = [
+        ["Listening I", "Part A", "Part A", "Can identify key details in short everyday conversations (GSE 36 - A2+).", "15,0"],
+        ["Reading I", "Part A", "Part B", "Can understand specific information in short texts (GSE 38 - A2+).", "20,0"],
+        ["Grammar", "Part A", "Part C", "Can use Past Simple and Present Continuous accurately in context (GSE 37 - A2+).", "15,0"],
+        ["Vocabulary", "Part B", "Part A", "Can recognize and use Unit 1-4 target vocabulary in context (GSE 36 - A2+).", "10,0"],
+        ["Writing", "Task 1", "", "Can write a short structured paragraph about familiar routines (GSE 38 - A2+).", "20,0"],
+        ["Speaking 1st", "Speaking", "", "Can describe everyday routines, likes/dislikes and past events (GSE 38 - A2+).", "20,0"],
+        ["Speaking 2nd", "Speaking", "", "Can describe everyday routines, likes/dislikes and past events (GSE 38 - A2+).", "20,0"],
+    ]
+
+    for r_idx, satir in enumerate(ornek_satirlar, start=2):
+        ws.row_dimensions[r_idx].height = 22
+        for c_idx, val in enumerate(satir, start=1):
+            cell = ws.cell(row=r_idx, column=c_idx, value=val)
+            cell.font = font_td
+            cell.border = border_cell
+            if r_idx % 2 == 1:
+                cell.fill = fill_zebra
+            cell.alignment = Alignment(
+                horizontal="center" if c_idx in (2, 3, 5) else "left",
+                vertical="center",
+                wrap_text=True,
+            )
+
+    widths = {1: 22, 2: 26, 3: 28, 4: 58, 5: 13}
+    for c_i, w in widths.items():
+        ws.column_dimensions[chr(64 + c_i)].width = w
+
+    # İkinci sayfa: Geçerli Ana Bölüm listesi ve kısa kullanım notu
+    ws_ref = wb.create_sheet("Gecerli_Bolumler")
+    ws_ref["A1"] = "Geçerli Ana Bölüm Seçenekleri"
+    ws_ref["A1"].font = font_th
+    ws_ref["A1"].fill = fill_navy
+    ws_ref["C1"] = "Kullanım Kuralları"
+    ws_ref["C1"].font = font_th
+    ws_ref["C1"].fill = fill_navy
+
+    for i, b in enumerate(ana_bolumler, start=2):
+        ws_ref.cell(row=i, column=1, value=b).font = font_td
+
+    kurallar = [
+        "1. Yalnızca ilk sayfa (ToS_Yukleme) sisteme aktarılır; 1. satırdaki 5 başlığı değiştirmeyin.",
+        "2. Altına 'Toplam: 100' gibi özet satırları veya üstüne başlık satırı eklemeyin.",
+        "3. Çift okumalı becerilerde (Speaking 1st/2nd veya Writing 1./2. Okuma) Alt Bölüm adını birebir aynı yazın.",
+        "4. 3. Okuma satırı eklemeniz gerekmez; tolerans farkı aşılırsa portal otomatik açar.",
+        "5. Tek kitapçık sınavlarda 'B Kitapçığındaki Yeri' sütununu boş bırakabilirsiniz.",
+    ]
+    for i, k in enumerate(kurallar, start=2):
+        ws_ref.cell(row=i, column=3, value=k).font = font_td
+
+    ws_ref.column_dimensions["A"].width = 28
+    ws_ref.column_dimensions["C"].width = 76
+
+    dv = DataValidation(
+        type="list",
+        formula1=f"=Gecerli_Bolumler!$A$2:$A${len(ana_bolumler) + 1}",
+        allow_blank=True,
+    )
+    ws.add_data_validation(dv)
+    dv.add("A2:A100")
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def _parse_tos_excel(raw_bytes, ana_bolumler):
+    df_raw = pd.read_excel(io.BytesIO(raw_bytes), sheet_name=0, dtype=str)
+    df_raw.columns = [str(c).strip() for c in df_raw.columns]
+
+    alias_map = {
+        "ana bölüm": "Ana Bölüm",
+        "ana bolum": "Ana Bölüm",
+        "section": "Ana Bölüm",
+        "section / skill": "Ana Bölüm",
+        "alt bölüm (a kitapçığı yeri)": "Alt Bölüm (A Kitapçığı Yeri)",
+        "alt bölüm": "Alt Bölüm (A Kitapçığı Yeri)",
+        "alt bolum": "Alt Bölüm (A Kitapçığı Yeri)",
+        "bölüm adı / yeri": "Alt Bölüm (A Kitapçığı Yeri)",
+        "b kitapçığındaki yeri (isteğe bağlı)": "B Kitapçığındaki Yeri (İsteğe Bağlı)",
+        "b kitapçığındaki yeri": "B Kitapçığındaki Yeri (İsteğe Bağlı)",
+        "b kitapcigi": "B Kitapçığındaki Yeri (İsteğe Bağlı)",
+        "ölçülen kazanımlar": "Ölçülen Kazanımlar",
+        "olculen kazanimlar": "Ölçülen Kazanımlar",
+        "kazanımlar": "Ölçülen Kazanımlar",
+        "kazanım": "Ölçülen Kazanımlar",
+        "max puan": "Max Puan",
+        "puan": "Max Puan",
+    }
+
+    rename_dict = {}
+    for c in df_raw.columns:
+        low = c.lower().strip()
+        if low in alias_map:
+            rename_dict[c] = alias_map[low]
+    df_raw = df_raw.rename(columns=rename_dict)
+    df_raw = df_raw.loc[:, ~df_raw.columns.duplicated()]
+
+    eksik_zorunlu = [k for k in ["Ana Bölüm", "Alt Bölüm (A Kitapçığı Yeri)", "Max Puan"] if k not in df_raw.columns]
+    if eksik_zorunlu:
+        return None, [], f"Eksik zorunlu sütun(lar): {', '.join(eksik_zorunlu)}. Lütfen örnek şablonu indirin."
+
+    canon_map = {b.lower(): b for b in ana_bolumler}
+    temiz_satirlar = []
+    gecersiz_bolumler = []
+
+    def _clean_cell(val):
+        if val is None or pd.isna(val):
+            return ""
+        s = str(val).strip()
+        return "" if s.lower() in ["nan", "none", "<na>"] else s
+
+    for _, r in df_raw.iterrows():
+        ana = _clean_cell(r.get("Ana Bölüm", ""))
+        alt = _clean_cell(r.get("Alt Bölüm (A Kitapçığı Yeri)", ""))
+        b_yeri = _clean_cell(r.get("B Kitapçığındaki Yeri (İsteğe Bağlı)", ""))
+        kaz = _clean_cell(r.get("Ölçülen Kazanımlar", ""))
+        puan_raw = _clean_cell(r.get("Max Puan", ""))
+
+        # Boş satırları ve alt toplam satırlarını otomatik atla
+        if not ana and not alt and not puan_raw:
+            continue
+        if ana.lower().startswith(("toplam", "total", "genel toplam", "sum")) or alt.lower().startswith(("toplam", "total")):
+            continue
+
+        if ana.lower() in canon_map:
+            ana = canon_map[ana.lower()]
+        elif ana:
+            gecersiz_bolumler.append(ana)
+
+        puan_num = _to_float_safe(puan_raw)
+        puan_str = f"{puan_num:.1f}".replace(".", ",") if puan_num == round(puan_num, 1) else f"{puan_num:g}".replace(".", ",")
+
+        temiz_satirlar.append({
+            "Ana Bölüm": ana,
+            "Alt Bölüm (A Kitapçığı Yeri)": alt,
+            "B Kitapçığındaki Yeri (İsteğe Bağlı)": b_yeri,
+            "Ölçülen Kazanımlar": kaz,
+            "Max Puan": puan_str,
+        })
+
+    if not temiz_satirlar:
+        return None, [], "Excel dosyasında geçerli bir ToS satırı bulunamadı."
+
+    return pd.DataFrame(temiz_satirlar, columns=TOS_SUTUNLAR), list(dict.fromkeys(gecersiz_bolumler)), None
 
 st.set_page_config(page_title="KTO Karatay YDY Portalı", page_icon="🎓", layout="wide")
 
@@ -177,14 +359,7 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
     }}
 
     /* Birincil ve İkincil Butonlar */
-    [data-testid="stMain"] button[kind="primary"],
-    [data-testid="stMain"] button[kind="primaryFormSubmit"],
-    [data-testid="stMain"] button[data-testid="stBaseButton-primary"],
-    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"],
-    button[kind="primary"],
-    button[kind="primaryFormSubmit"],
-    button[data-testid="stBaseButton-primary"],
-    button[data-testid="stBaseButton-primaryFormSubmit"] {{
+    button[kind="primary"] {{
         background-color: #E84C0F !important;
         border-color: #E84C0F !important;
         color: #FFFFFF !important;
@@ -192,43 +367,12 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
         border-radius: 8px !important;
         transition: all 0.2s ease;
     }}
-    [data-testid="stMain"] button[kind="primary"] [data-testid="stMarkdownContainer"],
-    [data-testid="stMain"] button[kind="primary"] [data-testid="stMarkdownContainer"] p,
-    [data-testid="stMain"] button[kind="primary"] [data-testid="stMarkdownContainer"] span,
-    [data-testid="stMain"] button[kind="primaryFormSubmit"] [data-testid="stMarkdownContainer"],
-    [data-testid="stMain"] button[kind="primaryFormSubmit"] [data-testid="stMarkdownContainer"] p,
-    [data-testid="stMain"] button[kind="primaryFormSubmit"] [data-testid="stMarkdownContainer"] span,
-    [data-testid="stMain"] button[data-testid="stBaseButton-primary"] [data-testid="stMarkdownContainer"],
-    [data-testid="stMain"] button[data-testid="stBaseButton-primary"] [data-testid="stMarkdownContainer"] p,
-    [data-testid="stMain"] button[data-testid="stBaseButton-primary"] [data-testid="stMarkdownContainer"] span,
-    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] [data-testid="stMarkdownContainer"],
-    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] [data-testid="stMarkdownContainer"] p,
-    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] [data-testid="stMarkdownContainer"] span,
-    [data-testid="stMain"] button[kind="primary"] *,
-    [data-testid="stMain"] button[kind="primaryFormSubmit"] *,
-    [data-testid="stMain"] button[data-testid="stBaseButton-primary"] *,
-    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"] *,
-    button[kind="primary"] p,
-    button[kind="primary"] span,
-    button[kind="primaryFormSubmit"] p,
-    button[kind="primaryFormSubmit"] span,
-    button[data-testid="stBaseButton-primary"] p,
-    button[data-testid="stBaseButton-primary"] span,
-    button[data-testid="stBaseButton-primaryFormSubmit"] p,
-    button[data-testid="stBaseButton-primaryFormSubmit"] span {{
+    button[kind="primary"] p, button[kind="primary"] span {{
         color: #FFFFFF !important;
     }}
-    [data-testid="stMain"] button[kind="primary"]:hover,
-    [data-testid="stMain"] button[kind="primaryFormSubmit"]:hover,
-    [data-testid="stMain"] button[data-testid="stBaseButton-primary"]:hover,
-    [data-testid="stMain"] button[data-testid="stBaseButton-primaryFormSubmit"]:hover,
-    button[kind="primary"]:hover,
-    button[kind="primaryFormSubmit"]:hover,
-    button[data-testid="stBaseButton-primary"]:hover,
-    button[data-testid="stBaseButton-primaryFormSubmit"]:hover {{
+    button[kind="primary"]:hover {{
         background-color: #CC400A !important;
         border-color: #CC400A !important;
-        color: #FFFFFF !important;
         transform: translateY(-1px);
     }}
     button[kind="secondary"] {{
@@ -278,17 +422,9 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
     }}
     .c-header-title {{ font-family: 'DM Sans', sans-serif; font-size: 18px; font-weight: 700; color: #FFFFFF !important; margin: 0; }}
     .c-header-sub {{ font-family: 'Jost', sans-serif; font-size: 12.5px; color: #CBD5E1 !important; margin-top: 2px; }}
-    [data-testid="stMain"] .c-header-bar span.c-badge-open,
-    .main .c-header-bar span.c-badge-open,
     .c-badge-open {{ background-color: rgba(22, 163, 74, 0.22); color: #86EFAC !important; border: 1px solid #22C55E; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
-    [data-testid="stMain"] .c-header-bar span.c-badge-locked,
-    .main .c-header-bar span.c-badge-locked,
     .c-badge-locked {{ background-color: rgba(220, 38, 38, 0.28); color: #FCA5A5 !important; border: 1px solid #EF4444; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
-    [data-testid="stMain"] .c-header-bar span.c-badge-role,
-    .main .c-header-bar span.c-badge-role,
-    .c-badge-role {{ background-color: rgba(232, 76, 15, 0.25); color: #FFFFFF !important; border: 1px solid #E84C0F; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
-    [data-testid="stMain"] .c-header-bar span.c-badge-readonly,
-    .main .c-header-bar span.c-badge-readonly,
+    .c-badge-role {{ background-color: rgba(232, 76, 15, 0.25); color: #FDBA74 !important; border: 1px solid #E84C0F; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
     .c-badge-readonly {{ background-color: rgba(59, 130, 246, 0.22); color: #BFDBFE !important; border: 1px solid #60A5FA; padding: 5px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; }}
 
     /* Kurumsal KPI Kartları */
@@ -440,14 +576,43 @@ else:
             sinav_kodu = f"{secilen_modul}_{secilen_kur}_{secilen_tur}"
 
             st.subheader("Gelişmiş Belirtke Tablosu (ToS) İnşaatçısı")
-            tos_file = st.file_uploader("📥 Excel'den Hazır ToS Yükle", type=["xlsx", "xls"])
-            if tos_file:
-                try:
-                    df_up_tos = pd.read_excel(tos_file)
-                    st.session_state['taslak_df'] = df_up_tos
-                    st.success("ToS Excel'den aktarıldı!")
-                except Exception:
-                    st.error("Format uyumsuz.")
+            c_up1, c_up2 = st.columns([2.3, 1.2])
+            with c_up1:
+                tos_file = st.file_uploader("📥 Excel'den Hazır ToS Yükle (.xlsx / .xls)", type=["xlsx", "xls"])
+            with c_up2:
+                st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+                st.download_button(
+                    "📄 Örnek ToS Şablonu İndir (.xlsx)",
+                    data=_olustur_ornek_tos_excel(ANA_BOLUMLER),
+                    file_name="KTO_YDY_Ornek_ToS_Sablonu.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                )
+
+            if tos_file is not None:
+                raw_bytes = tos_file.getvalue()
+                dosya_imza = f"{tos_file.name}_{len(raw_bytes)}_{hashlib.md5(raw_bytes).hexdigest()}"
+                if st.session_state.get("_son_yuklenen_tos_imza") != dosya_imza:
+                    try:
+                        df_up_tos, gecersiz_b, err_msg = _parse_tos_excel(raw_bytes, ANA_BOLUMLER)
+                        if err_msg:
+                            st.error(f"❌ {err_msg}")
+                        else:
+                            st.session_state['taslak_df'] = df_up_tos
+                            st.session_state['_son_yuklenen_tos_imza'] = dosya_imza
+                            st.session_state['_tos_yukleme_uyari'] = gecersiz_b
+                            st.session_state['_tos_yukleme_ok'] = f"✅ ToS Excel'den aktarıldı ({len(df_up_tos)} satır). Aşağıdan kontrol edip düzenleyebilirsiniz."
+                    except Exception as _ex:
+                        st.error(f"❌ Excel dosyası okunamadı: {_ex}")
+
+            if st.session_state.get('_tos_yukleme_ok'):
+                st.success(st.session_state.pop('_tos_yukleme_ok'))
+            if st.session_state.get('_tos_yukleme_uyari'):
+                _gec_b = st.session_state.pop('_tos_yukleme_uyari')
+                st.warning(
+                    f"⚠️ Şu `Ana Bölüm` adları kurumsal listede bulunamadı: **{', '.join(_gec_b)}**. "
+                    "Lütfen kaydetmeden önce tablodaki açılır listeden geçerli bölüm adını seçin."
+                )
 
             if 'taslak_df' not in st.session_state:
                 st.session_state['taslak_df'] = pd.DataFrame({
@@ -471,25 +636,63 @@ else:
 
             duzenlenen_rubrik = st.data_editor(st.session_state['taslak_df'], num_rows="dynamic", column_config=col_config_tos, use_container_width=True)
 
+            # Efektif toplam puan önizlemesi (çift okuma çiftlerini yalnızca 1 kez sayar)
+            _onizleme_cols = []
+            _onizleme_max = {}
+            for _, _rr in duzenlenen_rubrik.iterrows():
+                _ab = str(_rr.get("Ana Bölüm") or "").strip()
+                _alt = str(_rr.get("Alt Bölüm (A Kitapçığı Yeri)") or "").strip()
+                if _ab and _alt and _ab.lower() != "nan" and _alt.lower() != "nan":
+                    _k = f"{_ab} - {_alt}"
+                    if _k not in _onizleme_max:
+                        _onizleme_cols.append(_k)
+                    _onizleme_max[_k] = _to_float_safe(_rr.get("Max Puan", 0))
+            _cift_on, _isl_on, _, _ = _tespit_cift_okumalar(_onizleme_cols, _onizleme_max)
+            _efektif_toplam = sum(_onizleme_max[c] for c in _onizleme_cols if c not in _isl_on) + sum(
+                max(_onizleme_max[c1], _onizleme_max[c2]) for _, c1, c2, _ in _cift_on
+            )
+            _cift_not = f" · Çift okuma: {', '.join(e.replace(' (Ort.)', '') for e, _, _, _ in _cift_on)}" if _cift_on else ""
+            if abs(_efektif_toplam - 100.0) < 0.01:
+                st.caption(f"✅ Efektif Sınav Toplam Puanı: **{_efektif_toplam:g} / 100**{_cift_not}")
+            else:
+                st.caption(f"ℹ️ Efektif Sınav Toplam Puanı: **{_efektif_toplam:g}**{_cift_not}")
+
             if st.button("🚀 Sınavı Onayla & Öğretim Elemanlarına Aç", type="primary"):
-                conn = get_db_connection()
-                cur = conn.cursor()
-                cur.execute("SELECT sinav_kodu FROM sinavlar WHERE sinav_kodu=%s", (sinav_kodu,))
-                if cur.fetchone():
-                    st.warning("Bu sınav kodu zaten açık!")
+                tos_data = []
+                gecersiz_kayit = []
+                for _, row in duzenlenen_rubrik.iterrows():
+                    ana_b = str(row.get('Ana Bölüm') or '').strip()
+                    alt_b = str(row.get('Alt Bölüm (A Kitapçığı Yeri)') or '').strip()
+                    if not ana_b or not alt_b or ana_b.lower() == 'nan' or alt_b.lower() == 'nan':
+                        continue
+                    if ana_b not in ANA_BOLUMLER:
+                        gecersiz_kayit.append(ana_b)
+                    saf_max = _to_float_safe(row.get('Max Puan', '0'))
+                    kaz_str = str(row.get('Ölçülen Kazanımlar') or '').strip()
+                    if kaz_str.lower() == 'nan':
+                        kaz_str = ""
+                    b_grubu = str(row.get('B Kitapçığındaki Yeri (İsteğe Bağlı)') or '').strip() if "Çoklu" in kitapcik_turu else ""
+                    if b_grubu.lower() == 'nan':
+                        b_grubu = ""
+                    tos_data.append((sinav_kodu, ana_b, alt_b, kaz_str, saf_max, b_grubu))
+
+                if not tos_data:
+                    st.error("Lütfen en az bir geçerli Belirtke Tablosu satırı girin.")
+                elif gecersiz_kayit:
+                    st.error(f"Geçersiz Ana Bölüm değeri tespit edildi: {', '.join(dict.fromkeys(gecersiz_kayit))}. Lütfen açılır listeden seçin.")
                 else:
-                    cur.execute("INSERT INTO sinavlar (sinav_kodu, kilitli) VALUES (%s, FALSE)", (sinav_kodu,))
-                    cur.execute("INSERT INTO sinav_ayarlari (sinav_kodu, tolerans, kitapcik_turu) VALUES (%s, %s, %s)", (sinav_kodu, tolerans_baremi, kitapcik_turu))
-                    tos_data = []
-                    for _, row in duzenlenen_rubrik.iterrows():
-                        saf_max = float(str(row.get('Max Puan', '0')).replace(',', '.'))
-                        b_grubu = str(row.get('B Kitapçığındaki Yeri (İsteğe Bağlı)', '')).strip() if "Çoklu" in kitapcik_turu else ""
-                        tos_data.append((sinav_kodu, row['Ana Bölüm'], row['Alt Bölüm (A Kitapçığı Yeri)'], row['Ölçülen Kazanımlar'], saf_max, b_grubu))
-                    if tos_data:
+                    conn = get_db_connection()
+                    cur = conn.cursor()
+                    cur.execute("SELECT sinav_kodu FROM sinavlar WHERE sinav_kodu=%s", (sinav_kodu,))
+                    if cur.fetchone():
+                        st.warning("Bu sınav kodu zaten açık!")
+                    else:
+                        cur.execute("INSERT INTO sinavlar (sinav_kodu, kilitli) VALUES (%s, FALSE)", (sinav_kodu,))
+                        cur.execute("INSERT INTO sinav_ayarlari (sinav_kodu, tolerans, kitapcik_turu) VALUES (%s, %s, %s)", (sinav_kodu, tolerans_baremi, kitapcik_turu))
                         cur.executemany("INSERT INTO sinav_tos (sinav_kodu, ana_bolum, alt_bolum, kazanimlar, max_puan, b_grubu_karsiligi) VALUES (%s, %s, %s, %s, %s, %s)", tos_data)
-                    conn.commit()
-                    st.success(f"{sinav_kodu} ({kitapcik_turu}) başarıyla oluşturuldu!")
-                cur.close(); conn.close()
+                        conn.commit()
+                        st.success(f"{sinav_kodu} ({kitapcik_turu}) başarıyla oluşturuldu! ({len(tos_data)} bölüm)")
+                    cur.close(); conn.close()
 
         with tab_cift_okuma:
             render_cift_okuma_girisi()

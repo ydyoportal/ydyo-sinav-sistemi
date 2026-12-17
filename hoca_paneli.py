@@ -120,6 +120,30 @@ def _tespit_cift_okumalar(current_tos_cols, max_puan_sozlugu):
                         c3_match = gercek_c3
                     break
 
+        # Alternatif: Hem Ana Bölüm (1st/2nd) hem Alt Bölüm (Inst 1/Inst 2) birlikte değiştiyse de eşleştir
+        if c2_match is None and " - " in col1:
+            ana1, alt1 = col1.split(" - ", 1)
+            for m1, m2, m3 in isaretler[:9]:
+                if m1 in ana1:
+                    ana2 = ana1.replace(m1, m2)
+                    ana3 = ana1.replace(m1, m3)
+                    alt2_adaylari = [alt1]
+                    if "1" in alt1:
+                        alt2_adaylari.append(alt1.replace("1", "2"))
+                    for alt2 in alt2_adaylari:
+                        hedef_c2 = f"{ana2} - {alt2}"
+                        gercek_c2 = hedef_c2 if hedef_c2 in max_puan_sozlugu else lower_key_map.get(hedef_c2.lower())
+                        if gercek_c2 and gercek_c2 != col1 and gercek_c2 not in islenenler:
+                            c2_match = gercek_c2
+                            alt3 = alt1.replace("1", "3") if "1" in alt1 else alt1
+                            sanal_c3_aday = f"{ana3} - {alt3}"
+                            gercek_c3 = sanal_c3_aday if sanal_c3_aday in max_puan_sozlugu else lower_key_map.get(sanal_c3_aday.lower())
+                            if gercek_c3 and gercek_c3 not in (col1, c2_match) and gercek_c3 not in islenenler:
+                                c3_match = gercek_c3
+                            break
+                    if c2_match:
+                        break
+
         # 3. okuma sütunu ToS'ta farklı alt bölüm adıyla tanımlandıysa aynı becerideki 3. okuma sütununu yakala
         if c2_match and c3_match is None:
             beceri_low = "speaking" if "speaking" in col1.lower() else ("writing" if "writing" in col1.lower() else "")

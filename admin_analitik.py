@@ -3,6 +3,7 @@ import pandas as pd
 import io
 import zipfile
 from db_utils import get_db_connection, filtrele_sube_sinavlari
+from hoca_paneli import _tespit_cift_okumalar, _hesapla_cift_okuma_ort, _is_girdi
 from kapsam_gecerliligi import render_admin_kapsam_analizi
 from rapor_motoru import (
     tr_to_eng,
@@ -781,9 +782,18 @@ def render_analitik_raporlar():
             )
 
         if sec_sube and sec_sinav:
+            cur.execute("SELECT tolerans FROM sinav_ayarlari WHERE sinav_kodu=%s", (sec_sinav,))
+            _tol_sr = cur.fetchone()
+            sinav_tol_sr = int(_tol_sr[0]) if (_tol_sr and _tol_sr[0] is not None) else 6
+
             cur.execute("SELECT ana_bolum, alt_bolum, kazanimlar, max_puan FROM sinav_tos WHERE sinav_kodu=%s", (sec_sinav,))
             tos_df = pd.DataFrame(cur.fetchall(), columns=["ana_bolum", "alt_bolum", "kazanimlar", "max_puan"])
+            current_tos_cols_sr = list(dict.fromkeys([f"{row['ana_bolum']} - {row['alt_bolum']}" for _, row in tos_df.iterrows()]))
             tos_dict = {f"{row['ana_bolum']} - {row['alt_bolum']}": {"max": float(row['max_puan']), "kazanim": row['kazanimlar']} for _, row in tos_df.iterrows()}
+            max_puan_sr = {k: v["max"] for k, v in tos_dict.items()}
+
+            cift_ort_sr, islenenler_sr, _, _ = _tespit_cift_okumalar(current_tos_cols_sr, max_puan_sr)
+            c1_to_pair_sr = {col1: (etk, col1, col2, col3) for etk, col1, col2, col3 in cift_ort_sr}
 
             cur.execute("SELECT veri_json FROM notlar WHERE sinav_kodu=%s AND sube=%s", (sec_sinav, sec_sube))
             row_json = cur.fetchone()
@@ -794,27 +804,60 @@ def render_analitik_raporlar():
                     df_s["Sınava Girdi"] = True
                 if "Kitapçık" not in df_s.columns:
                     df_s["Kitapçık"] = "A"
+                df_s["Sınava Girdi"] = df_s["Sınava Girdi"].apply(_is_girdi).astype(bool)
+                df_s["Sınav Notu"] = pd.to_numeric(df_s["Sınav Notu"], errors="coerce").fillna(0.0)
                 df_aktif = df_s[df_s["Sınava Girdi"] == True].copy()
 
                 for c in tos_dict.keys():
                     if c in df_aktif.columns:
                         df_aktif[c] = pd.to_numeric(df_aktif[c].astype(str).str.replace(',', '.'), errors='coerce').fillna(0.0)
 
+                # Sınıf Raporu ve Excel çıktısı için çift okuma (1st/2nd/3rd) sütunlarını tek ortalama sütununda birleştir
+                df_rapor_s = df_s.copy()
+                rapor_tos_dict = {}
+                for col in current_tos_cols_sr:
+                    if col in c1_to_pair_sr:
+                        etk, col1, col2, col3 = c1_to_pair_sr[col]
+                        if (col1 in df_s.columns) or (col2 in df_s.columns):
+                            ort_degerler = []
+                            for _, r in df_s.iterrows():
+                                if bool(r.get("Sınava Girdi", True)):
+                                    ort_degerler.append(_hesapla_cift_okuma_ort(r, col1, col2, col3, sinav_tol_sr)[0])
+                                else:
+                                    ort_degerler.append(0.0)
+                            df_rapor_s[etk] = ort_degerler
+                            kaz_txt = tos_dict[col1]["kazanim"] or tos_dict.get(col2, {}).get("kazanim", "")
+                            rapor_tos_dict[etk] = {
+                                "max": max(tos_dict[col1]["max"], tos_dict.get(col2, {}).get("max", 0.0)),
+                                "kazanim": kaz_txt,
+                            }
+                    elif col in islenenler_sr:
+                        # 2. ve 3. okuma alt sütunlarını sınıf raporu ve Excel çıktısında gizle
+                        continue
+                    else:
+                        if col in df_rapor_s.columns:
+                            df_rapor_s[col] = pd.to_numeric(
+                                df_rapor_s[col].astype(str).str.replace(',', '.'), errors='coerce'
+                            ).fillna(0.0)
+                            rapor_tos_dict[col] = tos_dict[col]
+
+                df_rapor_aktif = df_rapor_s[df_rapor_s["Sınava Girdi"] == True].copy()
+
                 st.markdown(
                     _banner_html(
                         f"{sec_sube} Şubesi — {sec_sinav.replace('_', ' ')} Performans Raporu",
                         "Genel sınıf istatistikleri, beceri kazanım analizi ve toplu dışa aktarım merkezi",
-                        f"{len(df_aktif)} / {len(df_s)} Katılım",
+                        f"{len(df_rapor_aktif)} / {len(df_rapor_s)} Katılım",
                     ),
                     unsafe_allow_html=True,
                 )
 
                 st.markdown(
                     _kpi_cards_html([
-                        ("Sınıf Ortalaması", f"{df_aktif['Sınav Notu'].mean():.2f}" if not df_aktif.empty else "0.00", True),
-                        ("Medyan", f"{df_aktif['Sınav Notu'].median():.2f}" if not df_aktif.empty else "0.00", False),
-                        ("En Yüksek Not", f"{df_aktif['Sınav Notu'].max():.2f}" if not df_aktif.empty else "0.00", False),
-                        ("En Düşük Not", f"{df_aktif['Sınav Notu'].min():.2f}" if not df_aktif.empty else "0.00", False),
+                        ("Sınıf Ortalaması", f"{df_rapor_aktif['Sınav Notu'].mean():.2f}" if not df_rapor_aktif.empty else "0.00", True),
+                        ("Medyan", f"{df_rapor_aktif['Sınav Notu'].median():.2f}" if not df_rapor_aktif.empty else "0.00", False),
+                        ("En Yüksek Not", f"{df_rapor_aktif['Sınav Notu'].max():.2f}" if not df_rapor_aktif.empty else "0.00", False),
+                        ("En Düşük Not", f"{df_rapor_aktif['Sınav Notu'].min():.2f}" if not df_rapor_aktif.empty else "0.00", False),
                     ]),
                     unsafe_allow_html=True,
                 )
@@ -822,9 +865,9 @@ def render_analitik_raporlar():
                 st.markdown('<div class="analytics-sub-title">🎯 Beceri Bazlı Sınıf Ortalamaları</div>', unsafe_allow_html=True)
                 beceri_listesi_pdf = []
                 skill_rows = []
-                for col, veri_dict in tos_dict.items():
-                    if col in df_aktif.columns:
-                        ort = df_aktif[col].mean() if not df_aktif.empty else 0
+                for col, veri_dict in rapor_tos_dict.items():
+                    if col in df_rapor_aktif.columns:
+                        ort = df_rapor_aktif[col].mean() if not df_rapor_aktif.empty else 0
                         m_puan = veri_dict['max']
                         yuzde = (ort / m_puan * 100) if m_puan > 0 else 0
                         beceri_listesi_pdf.append({"isim": col, "kazanim": veri_dict['kazanim'], "ort": ort, "max": m_puan, "yuzde": yuzde})
@@ -837,15 +880,15 @@ def render_analitik_raporlar():
                         st.info("Beceri verisi bulunamadı.")
 
                 st.markdown('<div class="analytics-sub-title">📋 Öğrenci Detay Tablosu</div>', unsafe_allow_html=True)
-                cols_to_show = ["Ogrenci_No", "Ad_Soyad", "Kitapçık", "Sınava Girdi", "Sınav Notu"] + [c for c in tos_dict.keys() if c in df_s.columns]
-                st.dataframe(df_s[cols_to_show].sort_values(by="Sınav Notu", ascending=False), use_container_width=True, hide_index=True)
+                cols_to_show = ["Ogrenci_No", "Ad_Soyad", "Kitapçık", "Sınava Girdi", "Sınav Notu"] + [c for c in rapor_tos_dict.keys() if c in df_rapor_s.columns]
+                st.dataframe(df_rapor_s[cols_to_show].sort_values(by="Sınav Notu", ascending=False), use_container_width=True, hide_index=True)
 
                 st.markdown('<div class="analytics-sub-title">📤 Rapor ve Karne Dışa Aktarım</div>', unsafe_allow_html=True)
                 with st.container(border=True):
                     c_btn1, c_btn2 = st.columns(2)
                     with c_btn1:
                         if st.button("📊 Sınıf Raporunu Excel Olarak İndir (Tek Sayfa - Kurumsal)", type="primary", use_container_width=True):
-                            buffer = create_corporate_class_excel(sec_sinav, sec_sube, df_s, df_aktif, cols_to_show, beceri_listesi_pdf)
+                            buffer = create_corporate_class_excel(sec_sinav, sec_sube, df_rapor_s, df_rapor_aktif, cols_to_show, beceri_listesi_pdf)
                             st.success("Kurumsal tek sayfalık Excel sınıf raporu hazırlandı!")
                             st.download_button("📥 Excel Raporunu İndir", data=buffer, file_name=f"{sec_sube}_{sec_sinav}_Sinif_Raporu.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
 
