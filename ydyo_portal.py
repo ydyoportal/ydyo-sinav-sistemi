@@ -15,9 +15,12 @@ from db_utils import (
     get_arsivli_moduller,
     set_modul_arsiv,
     filtrele_sube_sinavlari,
+    aktif_oturum_guncelle,
+    aktif_oturum_sil,
 )
 from admin_analitik import render_analitik_raporlar
 from hoca_paneli import render_hoca_paneli, render_cift_okuma_girisi, _tespit_cift_okumalar, _to_float_safe
+from canli_iletisim import render_duyuru_bandi, render_sidebar_canli_panel
 
 
 TOS_SUTUNLAR = [
@@ -353,9 +356,15 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
         border-color: #E84C0F !important;
         color: #FFFFFF !important;
     }}
-    [data-testid="stSidebar"] input {{
+    [data-testid="stSidebar"] input,
+    [data-testid="stSidebar"] textarea {{
         color: #1E293B !important;
         background-color: #FFFFFF !important;
+    }}
+    [data-testid="stSidebar"] input::placeholder,
+    [data-testid="stSidebar"] textarea::placeholder {{
+        color: #64748B !important;
+        opacity: 1 !important;
     }}
 
     /* Birincil ve İkincil Butonlar */
@@ -569,6 +578,185 @@ def kurumsal_tema_uygula(dark_mode: bool = False):
 
     .sidebar-profile {{ background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }}
     .sidebar-role-badge {{ display: inline-block; background: #E84C0F; color: #FFFFFF !important; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 12px; margin-top: 5px; }}
+
+    /* Canlı Aktiflik, Genel Sohbet & Bakım Duyuru Bandı */
+    .maintenance-banner {{
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        background: linear-gradient(135deg, #E84C0F 0%, #C2410C 100%);
+        color: #FFFFFF !important;
+        border: 1px solid #FDBA74;
+        border-left: 6px solid #1A365D;
+        border-radius: 10px;
+        padding: 12px 16px;
+        margin-bottom: 14px;
+        box-shadow: 0 4px 14px rgba(232, 76, 15, 0.25);
+    }}
+    [data-testid="stMain"] .maintenance-banner *,
+    .main .maintenance-banner *,
+    .maintenance-banner * {{
+        color: #FFFFFF !important;
+    }}
+    .maintenance-banner-icon {{
+        font-size: 22px;
+        line-height: 1.2;
+        flex-shrink: 0;
+    }}
+    .maintenance-banner-body {{
+        flex: 1;
+        min-width: 0;
+    }}
+    .maintenance-banner-title {{
+        font-family: 'Jost', sans-serif !important;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        text-transform: uppercase;
+        opacity: 0.95;
+    }}
+    .maintenance-banner-text {{
+        font-family: 'DM Sans', sans-serif !important;
+        font-size: 14px;
+        font-weight: 600;
+        margin-top: 2px;
+        line-height: 1.4;
+    }}
+    .maintenance-banner-meta {{
+        font-size: 11.5px;
+        opacity: 0.9;
+        margin-top: 4px;
+    }}
+
+    .sidebar-live-divider {{
+        border-top: 1px solid rgba(255, 255, 255, 0.16);
+        margin: 14px 0 10px 0;
+    }}
+    .sidebar-online-list {{
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 155px;
+        overflow-y: auto;
+        padding-right: 2px;
+    }}
+    .sidebar-online-item {{
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        background: rgba(255, 255, 255, 0.07);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 7px;
+        padding: 5px 8px;
+        font-size: 12.5px;
+    }}
+    .sidebar-online-left {{
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+    }}
+    .sidebar-online-dot {{
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background-color: #4ADE80;
+        box-shadow: 0 0 6px rgba(74, 222, 128, 0.85);
+        flex-shrink: 0;
+    }}
+    .sidebar-online-name {{
+        font-weight: 600;
+        color: #FFFFFF !important;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }}
+    .sidebar-online-you {{
+        font-size: 11px;
+        color: #FDBA74 !important;
+        font-weight: 700;
+    }}
+    .sidebar-role-pill {{
+        font-size: 10px;
+        font-weight: 700;
+        padding: 1px 6px;
+        border-radius: 10px;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }}
+    .chat-role-admin {{ background: #E84C0F; color: #FFFFFF !important; }}
+    .chat-role-testing {{ background: #2563EB; color: #FFFFFF !important; }}
+    .chat-role-hoca {{ background: rgba(255, 255, 255, 0.22); color: #FFFFFF !important; }}
+
+    .sidebar-chat-box {{
+        display: flex;
+        flex-direction: column-reverse;
+        max-height: 240px;
+        overflow-y: auto;
+        padding: 4px 2px 6px 2px;
+        margin-bottom: 8px;
+    }}
+    .sidebar-chat-inner {{
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }}
+    .sidebar-chat-msg {{
+        background: rgba(255, 255, 255, 0.10);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-left: 3px solid #60A5FA;
+        border-radius: 8px;
+        padding: 6px 8px;
+    }}
+    .sidebar-chat-msg.own {{
+        background: rgba(232, 76, 15, 0.20);
+        border-color: rgba(232, 76, 15, 0.45);
+        border-left: 3px solid #E84C0F;
+    }}
+    .sidebar-chat-meta {{
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 3px;
+    }}
+    .sidebar-chat-author {{
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #FFFFFF !important;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }}
+    .sidebar-chat-right {{
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+    }}
+    .sidebar-chat-time {{
+        font-size: 10.5px;
+        color: #CBD5E1 !important;
+    }}
+    .sidebar-chat-text {{
+        font-size: 12.5px;
+        line-height: 1.38;
+        color: #F8FAFC !important;
+        word-break: break-word;
+    }}
+    .sidebar-live-empty {{
+        font-size: 12px;
+        color: #CBD5E1 !important;
+        padding: 6px 4px;
+        line-height: 1.4;
+    }}
+    .sidebar-live-hint {{
+        font-size: 11px;
+        color: #CBD5E1 !important;
+        margin-top: 6px;
+        opacity: 0.9;
+    }}
     </style>
     """, unsafe_allow_html=True)
 
@@ -589,11 +777,13 @@ def giris_yap(k_adi, sifre):
     cur.close(); conn.close()
     if kullanici and sifre_dogrula(sifre, kullanici[0]):
         st.session_state.update({'giris_basarili': True, 'kullanici_adi': k_adi, 'rol': kullanici[1], 'isim': kullanici[2]})
+        aktif_oturum_guncelle(k_adi, kullanici[2], kullanici[1])
         st.rerun()
     else:
         st.error("Kullanıcı adı veya şifre hatalı!")
 
 def cikis_yap():
+    aktif_oturum_sil(st.session_state.get('kullanici_adi', ''))
     st.session_state.pop("aktif_ana_sekme", None)
     st.session_state.update({'giris_basarili': False, 'kullanici_adi': "", 'rol': "", 'isim': ""})
     st.rerun()
@@ -655,6 +845,11 @@ else:
                 else:
                     st.error("Mevcut şifreniz yanlış!")
                 cur.close(); conn.close()
+
+    with st.sidebar:
+        render_sidebar_canli_panel()
+
+    render_duyuru_bandi()
 
     if st.session_state['rol'] in ["Admin", "Testing"]:
         st.markdown(f"""

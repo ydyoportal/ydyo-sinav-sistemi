@@ -245,6 +245,33 @@ def check_and_update_schema():
                 PRIMARY KEY (sinav_kodu, uzman_id)
             );
         """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS aktif_oturumlar (
+                kullanici_adi TEXT PRIMARY KEY,
+                isim TEXT NOT NULL,
+                rol TEXT NOT NULL,
+                son_gorulme TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS genel_sohbet (
+                id SERIAL PRIMARY KEY,
+                kullanici_adi TEXT NOT NULL,
+                isim TEXT NOT NULL,
+                rol TEXT NOT NULL,
+                mesaj TEXT NOT NULL,
+                olusturma_zamani TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS sistem_duyurulari (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                aktif BOOLEAN DEFAULT FALSE,
+                mesaj TEXT DEFAULT '',
+                guncelleyen TEXT DEFAULT '',
+                guncelleme_zamani TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
         conn.commit()
         cur.close()
     except Exception:
@@ -346,3 +373,256 @@ def get_db_backup_excel():
         conn.close()
     buffer.seek(0)
     return buffer
+
+
+# ==========================================
+# CANLI AKTİFLİK, GENEL SOHBET VE DUYURU BANDI
+# ==========================================
+
+def aktif_oturum_guncelle(kullanici_adi: str, isim: str, rol: str) -> bool:
+    """Kullanıcının son görülme zamanını veritabanında günceller."""
+    if not kullanici_adi:
+        return False
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO aktif_oturumlar (kullanici_adi, isim, rol, son_gorulme)
+            VALUES (%s, %s, %s, CURRENT_TIMESTAMP)
+            ON CONFLICT (kullanici_adi) DO UPDATE
+            SET isim = EXCLUDED.isim,
+                rol = EXCLUDED.rol,
+                son_gorulme = CURRENT_TIMESTAMP;
+            """,
+            (kullanici_adi, isim or kullanici_adi, rol or ""),
+        )
+        conn.commit()
+        cur.close()
+        return True
+    except Exception:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def aktif_oturum_sil(kullanici_adi: str) -> bool:
+    """Güvenli çıkışta kullanıcının aktiflik kaydını hemen siler."""
+    if not kullanici_adi:
+        return False
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM aktif_oturumlar WHERE kullanici_adi = %s;", (kullanici_adi,))
+        conn.commit()
+        cur.close()
+        return True
+    except Exception:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def get_aktif_kullanicilar(dakika: int = 5):
+    """Son N dakika (varsayılan 5 dk) içinde görülen çevrimiçi kullanıcıları döndürür."""
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT kullanici_adi, isim, rol, son_gorulme
+            FROM aktif_oturumlar
+            WHERE son_gorulme >= CURRENT_TIMESTAMP - (%s * INTERVAL '1 minute')
+            ORDER BY CASE rol WHEN 'Admin' THEN 1 WHEN 'Testing' THEN 2 ELSE 3 END,
+                     isim ASC;
+            """,
+            (int(dakika),),
+        )
+        satirlar = cur.fetchall()
+        cur.close()
+        return [
+            {
+                "kullanici_adi": r[0],
+                "isim": r[1],
+                "rol": r[2],
+                "son_gorulme": r[3],
+            }
+            for r in satirlar
+        ]
+    except Exception:
+        return []
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def get_son_sohbet_mesajlari(limit: int = 40):
+    """Genel sohbetteki en güncel N (varsayılan 40) mesajı kronolojik sırada döndürür."""
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT id, kullanici_adi, isim, rol, mesaj, olusturma_zamani
+            FROM (
+                SELECT id, kullanici_adi, isim, rol, mesaj, olusturma_zamani
+                FROM genel_sohbet
+                ORDER BY id DESC
+                LIMIT %s
+            ) son_mesajlar
+            ORDER BY id ASC;
+            """,
+            (int(limit),),
+        )
+        satirlar = cur.fetchall()
+        cur.close()
+        return [
+            {
+                "id": r[0],
+                "kullanici_adi": r[1],
+                "isim": r[2],
+                "rol": r[3],
+                "mesaj": r[4],
+                "olusturma_zamani": r[5],
+            }
+            for r in satirlar
+        ]
+    except Exception:
+        return []
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def sohbet_mesaji_ekle(kullanici_adi: str, isim: str, rol: str, mesaj: str) -> bool:
+    """Genel sohbete yeni mesaj kaydeder."""
+    temiz_mesaj = (mesaj or "").strip()
+    if not kullanici_adi or not temiz_mesaj:
+        return False
+    temiz_mesaj = temiz_mesaj[:500]
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO genel_sohbet (kullanici_adi, isim, rol, mesaj, olusturma_zamani)
+            VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP);
+            """,
+            (kullanici_adi, isim or kullanici_adi, rol or "", temiz_mesaj),
+        )
+        conn.commit()
+        cur.close()
+        return True
+    except Exception:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def sohbeti_temizle() -> bool:
+    """Admin için genel sohbet geçmişini tek tıkla temizler."""
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM genel_sohbet;")
+        conn.commit()
+        cur.close()
+        return True
+    except Exception:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def get_sistem_duyurusu():
+    """Aktif bakım / yeniden başlatma duyuru bandı bilgisini döndürür."""
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT aktif, mesaj, guncelleyen, guncelleme_zamani
+            FROM sistem_duyurulari
+            WHERE id = 1;
+            """
+        )
+        row = cur.fetchone()
+        cur.close()
+        if not row:
+            return {"aktif": False, "mesaj": "", "guncelleyen": "", "guncelleme_zamani": None}
+        return {
+            "aktif": bool(row[0]),
+            "mesaj": row[1] or "",
+            "guncelleyen": row[2] or "",
+            "guncelleme_zamani": row[3],
+        }
+    except Exception:
+        return {"aktif": False, "mesaj": "", "guncelleyen": "", "guncelleme_zamani": None}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def set_sistem_duyurusu(aktif: bool, mesaj: str, guncelleyen: str) -> bool:
+    """Bakım / yeniden başlatma duyuru bandını açar, günceller veya kapatır."""
+    temiz_mesaj = (mesaj or "").strip()[:400]
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO sistem_duyurulari (id, aktif, mesaj, guncelleyen, guncelleme_zamani)
+            VALUES (1, %s, %s, %s, CURRENT_TIMESTAMP)
+            ON CONFLICT (id) DO UPDATE
+            SET aktif = EXCLUDED.aktif,
+                mesaj = EXCLUDED.mesaj,
+                guncelleyen = EXCLUDED.guncelleyen,
+                guncelleme_zamani = CURRENT_TIMESTAMP;
+            """,
+            (bool(aktif), temiz_mesaj, guncelleyen or "Admin"),
+        )
+        conn.commit()
+        cur.close()
+        return True
+    except Exception:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
